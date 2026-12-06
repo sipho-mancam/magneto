@@ -1,0 +1,65 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "default-debug",
+      "displayName": "Debug Build",
+      "description": "Configures the project for debugging. Sets CMAKE_BUILD_TYPE to Debug.",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "default-release",
+      "displayName": "Release Build",
+      "description": "Configures the project for production release. Sets CMAKE_BUILD_TYPE to Release.",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "custom-dependency-build",
+      "displayName": "With Dependencies",
+      "description": "Configures the project, assuming dependencies are handled via FetchContent or vcpkg. Adjust cacheVariables as needed.",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/dependencies",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+        // Example for dependency configuration:
+        // "find_package_required": "Boost 1.77"
+        // "VCPKG_TARGET_TRIPLET": "x64-windows" 
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "default-debug",
+      "displayName": "Build Debug",
+      "jobs": 8
+    },
+    {
+      "name": "release",
+      "configurePreset": "default-release",
+      "displayName": "Build Release",
+      "jobs": 8
+    },
+    {
+      "name": "dependencies-build",
+      "configurePreset": "custom-dependency-build",
+      "displayName": "Build with Dependencies",
+      "jobs": 8
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "all",
+      "testConfiguration": "Debug",
+      "displayName": "Run All Tests in Debug Mode"
+    }
+  ]
+}
