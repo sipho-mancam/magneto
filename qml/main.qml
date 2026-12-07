@@ -1,5 +1,6 @@
 import QtQuick
-import QtQuick.Window 2.15
+import QtQuick.Window
+import QtQuick.Controls
 
 Window {
     width: 640

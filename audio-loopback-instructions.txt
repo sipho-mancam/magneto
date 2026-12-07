@@ -1,0 +1,139 @@
+MAGNETO AUDIO CAPTURE AND PLAYBACK IMPLEMENTATION BRIEF
+
+Goal
+----
+Implement a working end-to-end audio loopback: the user selects a microphone
+and an output device in the GUI, and Magneto captures audio from the selected
+input and plays it through the selected output. This is live monitoring, not
+speech recognition, model interaction, computer control, or text-to-speech;
+those features are outside this task.
+
+Current starting point
+----------------------
+- include/AudioDeviceManager.h and src/AudioDeviceManager.cpp contain a
+  preliminary manager. Device enumeration is simulated and context creation
+  is a placeholder that always fails. Replace these with real functionality.
+- include/CaptureClass.h and src/CaptureClass.cpp contain a capture skeleton,
+  not a working stream. There is no playback class yet.
+- qml/main.qml is a simple window with a button; it has no audio controls.
+- main.cpp loads QML by a relative path, so launching from a different working
+  directory can fail. CMake does not yet package the QML or fully configure the
+  audio dependency. The existing GoogleTest setup and tests need correction;
+  they currently assume placeholder devices and do not verify real behavior.
+- vcpkg.json lists miniaudio, but this alone does not make it available to
+  CMake targets. Verify the available library and its current documentation.
+
+Architecture and implementation order
+-------------------------------------
+Use C++20. Keep declarations under include/, implementations under src/, and
+modular QML presentation code in GUI-specific subdirectories. Prefer Qt and
+QObject integration where appropriate, with a suitable audio library for
+device access and streaming. Use real library APIs in application code, not
+simulated devices or placeholder implementations.
+
+1. Implement AudioDeviceManager as the shared base class
+
+   - Provide real enumeration of capture and playback devices, including a
+     user-facing name, device direction, default status where available, and
+     an opaque identifier that can be resolved back to the exact native
+     device. Do not select devices by name or manufacture IDs from labels.
+   - Own and clean up any shared audio backend/context using clear RAII
+     ownership. Device handles, identifiers, and contexts must remain valid
+     for as long as their streams need them. If used polymorphically, provide
+     a virtual destructor. Avoid creating a separate conflicting context for
+     each device without a reason.
+   - Provide a refresh path and report enumeration and backend errors
+     explicitly. An empty device list is a valid result, not a fabricated
+     default device. Detect and handle removal of selected devices.
+   - Check the available Linux sound services using:
+       ps aux | grep -E "pipewire|pulseaudio|wireplumber|jackd"
+     Prioritize PipeWire, then PulseAudio, then WirePlumber, then JACK as
+     stated in AGENTS.md, but verify the chosen library's documented backend
+     support. WirePlumber is a PipeWire session manager, not an interchangeable
+     audio streaming backend; use a supported backend or compatibility layer
+     and report failures rather than pretending an unsupported backend works.
+
+2. Implement capture and playback
+
+   - Complete CaptureClass and add a focused playback class, using
+     AudioDeviceManager's shared device/backend facilities. Implement real
+     stream initialization, start, stop, and cleanup for the selected devices.
+     Ensure a failed or partial start rolls back all acquired resources.
+   - Connect captured audio to playback continuously. Negotiate a compatible
+     sample format, channel count, and sample rate; use documented conversion
+     or resampling facilities when needed. Never assume both devices have
+     identical native formats.
+   - Use a bounded, thread-safe audio buffer or a documented full-duplex
+     facility. Handle input/output clock differences, overflow and underrun
+     without unbounded latency or memory growth. Define predictable overflow
+     behavior and produce silence on playback underrun.
+   - Keep real-time callbacks free of blocking operations, GUI access,
+     unbounded allocations, and routine logging. Marshal status and errors
+     safely to the Qt/GUI thread. Ensure callbacks cannot access destroyed
+     objects during stop, device changes, or application shutdown.
+   - Report actual stream state and errors, including unsupported formats,
+     permission failures, device loss, and failed start/stop. Stop cleanly
+     and release both streams when either side fails.
+
+3. Connect the GUI and start loopback
+
+   - Expose device lists, selection, loopback state, and actionable errors
+     through a clear QObject-based interface with properties/signals/slots or
+     equivalent Qt interfaces. Keep audio processing out of QML.
+   - Add separate input and output selectors that show actual device names and
+     default indicators while retaining the opaque IDs. Do not silently use a
+     different device if a specific selection fails.
+   - Once the user explicitly selects both a valid input and a valid output,
+     start capture and playback and route input to output. Show whether the
+     loopback is starting, running, stopped, or in error. Provide a Stop
+     control; if stopped, allow the user to start it again.
+   - On a selection change, stop the old streams safely and start the new
+     pair. If a selected device disappears, stop the loopback, refresh the
+     list, clear the invalid selection, and explain what happened.
+   - Display a warning that microphone monitoring through speakers can cause
+     loud feedback; recommend headphones and low output volume. Do not start
+     capturing automatically before the user has selected both devices.
+   - Integrate the QML reliably with the executable, including the necessary
+     Qt modules and resource/module setup, so launch does not depend on the
+     current working directory. Preserve the existing application window.
+
+Build and tests
+---------------
+- Update CMake to compile all implementation files, configure QObject
+  meta-object generation as needed, and find/link the actual Qt and audio
+  dependencies. Configure GoogleTest once, register tests with CTest, and
+  avoid duplicate or unconditional broken test targets. Verify dependency
+  availability by building before installing missing packages.
+- Add focused GoogleTest cases using test doubles only at appropriate
+  boundaries, never as the production audio implementation. Cover device
+  selection/ID mapping, empty lists and enumeration errors, successful
+  loopback start and stop, partial-start rollback, selection changes, device
+  removal, and cleanup/error propagation. Exercise buffer overflow/underrun
+  and relevant format handling without requiring physical hardware.
+- Configure and build using:
+    cmake --preset default-debug
+    cmake --build --preset debug
+  Run the registered tests with:
+    ctest --preset all --output-on-failure
+  Ensure CTest actually discovers tests; a zero-test run is not success.
+- Run the built application and inspect terminal output. Check QML startup
+  from a working directory other than the project root.
+
+Manual end-to-end acceptance
+----------------------------
+On a system with real audio devices, use headphones and low volume:
+1. Start Magneto and verify that the GUI lists actual inputs and outputs.
+2. Select a microphone and headphones/output. Speak into the microphone and
+   verify that the selected output audibly plays the live captured sound.
+3. Stop and restart monitoring; change devices and verify the new selection is
+   used without a crash or a leaked active stream.
+4. Disconnect a selected device or otherwise simulate its loss; verify that
+   monitoring stops and the GUI reports the problem rather than claiming
+   success. Quit while monitoring and verify clean shutdown.
+5. Record the OS/audio backend, devices, test commands, and outcome. If real
+   hardware or a graphical session is unavailable, state that manual loopback
+   remains unverified; automated tests alone do not prove audible playback.
+
+Implement these requirements, 1 step  at a time, focus on the first step, finish it, and write tests for it,
+then second and third, etc. Only mix steps when they depend on each other, otherwise, do it step by step with 
+finished implementations for each step on the code and tested.

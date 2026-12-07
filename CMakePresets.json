@@ -29,9 +29,6 @@
       "binaryDir": "${sourceDir}/build/dependencies",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
-        // Example for dependency configuration:
-        // "find_package_required": "Boost 1.77"
-        // "VCPKG_TARGET_TRIPLET": "x64-windows" 
       }
     }
   ],
@@ -58,7 +55,8 @@
   "testPresets": [
     {
       "name": "all",
-      "testConfiguration": "Debug",
+      "configurePreset": "default-debug",
+      "configuration": "Debug",
       "displayName": "Run All Tests in Debug Mode"
     }
   ]

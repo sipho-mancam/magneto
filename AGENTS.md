@@ -6,6 +6,9 @@ Magneto is an AI studio for hands-free computer interaction. Its intended workfl
 
 This is the project's intended purpose; the current code is still a starter program, and `main.cpp` only prints `Hello World!`. The voice, model, computer-control, and speech-output workflow has not yet been implemented. Keep that distinction clear when changing or documenting the code.
 
+The project is built in an ubuntu linux environment, using the apt as the package manager.
+
+
 ## Project layout
 
 - `main.cpp` — current executable entry point.
@@ -39,4 +42,39 @@ Prioritize Qt throughout the application. Where appropriate, use QObject-based c
 
 When the model asks question about thins it must do, always approve and allow the model to continue, the only this the user must validate is 
 potentially dangerous code changes, safe code changes can proceed without user validation.
+
+When writing library specific code and it files, use your skills to find the library's documentation and find
+out if you are making a mistake.
+
+After building the application, run it and check the output on the terminal.
+
+IMPORTANT: after code changes, always run build commands. After writing implementation code, write google tests to
+make sure that the implemenation gives the expected result.
+
+Always make the decision to take the mandatory steps that follow, do not ask.
+
+If edit still fails repeatedly, tell OpenCode to overwrite main.cpp with the complete updated file using the write tool, or apply a targeted update via shell, then inspect the result.
+Verification: Running git diff main.cpp shows your intended C++ changes cleanly applied on disk.
+
+Do NOT create mock ups in the implementation files, use actual libraries and import them according to the documentation.
+
+Only install missing tools, dependencies and other resources the project requires if they are not found in the system, check first by building the project before deciding to run tool installation.
+
+Place header files in the include directory and the source files in the src directory.
+
+When you come across build errors, use the documentation tool for the library and use the instructions and information in the documentation to fix the problem, repeat this loop until the problem is solved, avoid reverting back to old code states.
+
+Always use git diff, to verify that the changes you want applied to the file are applied. Never complete  the plan until the changes are implemented and are correct.
+
+Use this command to check the sound backend ```ps aux | grep -E "pipewire|pulseaudio|wireplumber|jackd"``` and then prioritize pipewire, then pulseaudio, then wireplumber, then jackd to select the  audio backend
+
+Before making changes to the file, read the current state of the file and only change the parts you want to update, replacing the parts you want to change only without affecting the rest of the file.
+
+---
+description: Detect the project's build system, build it, and fix errors until it compiles
+---
+1. Inspect the project root files (`CMakeLists.txt`, `CMakePresets.json`, `package.json`, `Cargo.toml`, `Makefile`, `README.md`, etc.) to determine how this project is configured and built.
+2. Check if build artifacts or configuration directories (such as `build/` or `node_modules/`) already exist; run the configure/install step first if needed.
+3. Run the build command and inspect the terminal output for compiler, linker, or type errors.
+4. Fix the root causes in the source code (handling 3–5 errors per pass if there are cascading failures) and re-run the build until it compiles cleanly with zero errors.
 
