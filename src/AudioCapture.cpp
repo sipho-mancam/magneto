@@ -55,7 +55,7 @@ bool AudioCapture::startCapture(const QString& deviceName) {
     config.sampleRate        = 44100; 
     config.dataCallback      = AudioCapture::onCaptureCallback;
     config.pUserData         = this;
-    config.playback.pDeviceID = &selectedId;
+    config.capture.pDeviceID = &selectedId;
 
     if (ma_device_init(context, &config, &m_device) != MA_SUCCESS) {
         emit errorOccurred("Failed to initialize capture device.");
@@ -96,7 +96,12 @@ void AudioCapture::onCaptureCallback(ma_device* pDevice, void* pOutput, const vo
 
     const float* in = static_cast<const float*>(pInput);
     if (in != nullptr && frameCount > 0) {
-        std::vector<float> data(in, in + frameCount); // mono
-        emit capture->audioCaptured(data);
+        QList<float> dataList;
+        dataList.reserve(frameCount);
+        for (ma_uint32 i = 0; i < frameCount; ++i) {
+            dataList.append(in[i]);
+        }
+        // std::cout << "Capture callback: " << frameCount << " samples" << std::endl;
+        emit capture->audioCaptured(dataList);
     }
 }

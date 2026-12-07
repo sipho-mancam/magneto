@@ -1,7 +1,7 @@
 #pragma once
 
 #include <QString>
-#include <vector>
+#include <QList>
 #include <atomic>
 #include <QObject>
 #include "miniaudio.h"
@@ -33,7 +33,7 @@ public:
     Q_INVOKABLE bool isCapturing() const { return m_captureActive.load(); }
 
 signals:
-    void audioCaptured(const std::vector<float>& data);
+    void audioCaptured(const QList<float>& data);
     void errorOccurred(const QString& error);
 
 private:

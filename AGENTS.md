@@ -79,6 +79,9 @@ You implementation process must be as follows:
 4. If there are missing dependencies when the implementation is done, then install the dependencies.
 
 
+Write QTests using the QTest framework to test the GUI side of the application, run the test suite with the offscreen platform plugin so windows don't pop up constantly or fail in headless environments. 
+
+
 ---
 description: Detect the project's build system, build it, and fix errors until it compiles
 ---

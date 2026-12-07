@@ -9,8 +9,8 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
 # Find Qt6 and required modules (Core, Gui, Quick for QML)
-find_package(Qt6 COMPONENTS Core Gui Quick REQUIRED)
-find_package(spdlog CONFIG REQUIRED)
+find_package(Qt6 COMPONENTS Core Gui Quick Test REQUIRED)
+# find_package(spdlog CONFIG REQUIRED)
 
 # Find miniaudio (header-only)
 find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h")
@@ -21,11 +21,18 @@ add_executable(Magneto
     include/AudioDeviceManager.h
     include/AudioCapture.h
     include/Playback.h
+    include/RecordingManager.h
     src/AudioDeviceManager.cpp 
     src/AudioCapture.cpp
     src/Playback.cpp
+    src/RecordingManager.cpp
 )
-target_link_libraries(Magneto PRIVATE Qt6::Core Qt6::Gui Qt6::Quick spdlog::spdlog)
+target_link_libraries(Magneto PRIVATE 
+Qt6::Core 
+Qt6::Gui 
+Qt6::Quick 
+# spdlog::spdlog
+)
 target_include_directories(Magneto PRIVATE include ${MINIAUDIO_INCLUDE_DIRS})
 
 # Add test suite for CTest
@@ -50,17 +57,21 @@ if(BUILD_TESTING)
     add_executable(unit_tests
         tests/AudioDeviceManager_test.cpp
         tests/Playback_test.cpp
+        tests/RecordingManager_test.cpp
         include/AudioDeviceManager.h
         include/AudioCapture.h
         include/Playback.h
+        include/RecordingManager.h
         src/AudioDeviceManager.cpp 
         src/AudioCapture.cpp
         src/Playback.cpp
+        src/RecordingManager.cpp
     )
     target_link_libraries(unit_tests PRIVATE
         GTest::gtest_main
         Qt6::Core
-        spdlog::spdlog
+        Qt6::Test
+        # spdlog::spdlog
     )
 
     target_include_directories(unit_tests 
