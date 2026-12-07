@@ -1,9 +1,9 @@
 {
-  "name": "Magneto",
+  "name": "magneto",
   "version-string": "1.0.0",
   "dependencies": [
     "miniaudio",
     "nlohmann-json",
-    "qt6"
+    "spdlog"
   ]
 }

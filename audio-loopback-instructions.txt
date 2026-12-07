@@ -133,7 +133,3 @@ On a system with real audio devices, use headphones and low volume:
 5. Record the OS/audio backend, devices, test commands, and outcome. If real
    hardware or a graphical session is unavailable, state that manual loopback
    remains unverified; automated tests alone do not prove audible playback.
-
-Implement these requirements, 1 step  at a time, focus on the first step, finish it, and write tests for it,
-then second and third, etc. Only mix steps when they depend on each other, otherwise, do it step by step with 
-finished implementations for each step on the code and tested.

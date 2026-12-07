@@ -3,6 +3,9 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <QObject>
+#include <QString>
+#include <QVariantMap>
 #include "miniaudio.h"
 
 // Enum to distinguish device types
@@ -15,21 +18,23 @@ enum class DeviceType {
 // Structure to hold device information
 struct AudioDeviceInfo {
     ma_device_id id;
-    std::string name;
+    QString name;
     DeviceType type;
     bool isDefault = false;
 };
 
-class AudioDeviceManager {
+class AudioDeviceManager : public QObject {
+    Q_OBJECT
 public:
-    AudioDeviceManager();
-    ~AudioDeviceManager();
+    explicit AudioDeviceManager(QObject* parent = nullptr);
+    ~AudioDeviceManager() override;
 
     /**
      * @brief Scans the system for all available audio devices (capture and playback).
-     * @return A vector of AudioDeviceInfo structures.
+     * @return A list of device information as QVariantMaps for easy use in QML.
      */
-    std::vector<AudioDeviceInfo> listDevices() const;
+    Q_INVOKABLE std::vector<AudioDeviceInfo> listDevices() const;
+    Q_INVOKABLE QList<QVariantMap> listDevicesForQml() const;
 
     /**
      * @brief Gets the underlying MiniAudio context.
@@ -37,10 +42,19 @@ public:
      */
     ma_context* getContext();
 
+    /**
+     * @brief Refreshes the device list.
+     */
+    Q_INVOKABLE void refreshDevices();
+
+signals:
+    void devicesChanged();
+    void errorOccurred(const QString& error);
+
 private:
     // Private helper to perform device enumeration
     std::vector<AudioDeviceInfo> enumerateDevices() const;
 
-    ma_context m_context;
+    mutable ma_context m_context;
     bool m_contextInitialized = false;
 };

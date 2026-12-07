@@ -70,6 +70,15 @@ Use this command to check the sound backend ```ps aux | grep -E "pipewire|pulsea
 
 Before making changes to the file, read the current state of the file and only change the parts you want to update, replacing the parts you want to change only without affecting the rest of the file.
 
+For logging in cpp projects, use spdlog library.
+
+You implementation process must be as follows:
+1. Implement the code (Header files -> then source)
+2. Write the Tests
+3. Build the code (Using the build system) if error, check the error, correct and repeat.
+4. If there are missing dependencies when the implementation is done, then install the dependencies.
+
+
 ---
 description: Detect the project's build system, build it, and fix errors until it compiles
 ---

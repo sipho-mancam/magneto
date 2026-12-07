@@ -4,19 +4,29 @@ project(Magneto LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
 
 # Find Qt6 and required modules (Core, Gui, Quick for QML)
 find_package(Qt6 COMPONENTS Core Gui Quick REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
 
+# Find miniaudio (header-only)
+find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h")
 
 # Add audio classes
 add_executable(Magneto 
-main.cpp 
-src/AudioDeviceManager.cpp 
-src/CaptureClass.cpp
+    main.cpp 
+    include/AudioDeviceManager.h
+    include/AudioCapture.h
+    include/Playback.h
+    src/AudioDeviceManager.cpp 
+    src/AudioCapture.cpp
+    src/Playback.cpp
 )
-target_link_libraries(Magneto PRIVATE Qt6::Core Qt6::Gui Qt6::Quick)
-target_include_directories(Magneto PRIVATE include)
+target_link_libraries(Magneto PRIVATE Qt6::Core Qt6::Gui Qt6::Quick spdlog::spdlog)
+target_include_directories(Magneto PRIVATE include ${MINIAUDIO_INCLUDE_DIRS})
 
 # Add test suite for CTest
 include(CTest)
@@ -39,15 +49,24 @@ if(BUILD_TESTING)
 
     add_executable(unit_tests
         tests/AudioDeviceManager_test.cpp
-        src/AudioDeviceManager.cpp
+        tests/Playback_test.cpp
+        include/AudioDeviceManager.h
+        include/AudioCapture.h
+        include/Playback.h
+        src/AudioDeviceManager.cpp 
+        src/AudioCapture.cpp
+        src/Playback.cpp
     )
     target_link_libraries(unit_tests PRIVATE
         GTest::gtest_main
+        Qt6::Core
+        spdlog::spdlog
     )
 
     target_include_directories(unit_tests 
     PRIVATE 
         include
+        ${MINIAUDIO_INCLUDE_DIRS}
     )
 
     gtest_discover_tests(unit_tests)
