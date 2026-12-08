@@ -4,6 +4,8 @@
 #include "AudioDeviceManager.h"
 #include <iostream>
 
+namespace magneto {
+
 RecordingManager::RecordingManager(AudioCapture* capture, Playback* playback, AudioDeviceManager* deviceManager, QObject* parent)
     : QObject(parent), m_capture(capture), m_playback(playback), m_deviceManager(deviceManager) {
     
@@ -25,6 +27,12 @@ bool RecordingManager::startRecording(const QString& deviceName) {
 
     m_recordedData.clear();
     
+    if (m_capture->isCapturing()) {
+        m_isRecording = true;
+        emit recordingStatusChanged();
+        return true;
+    }
+
     if (m_capture->startCapture(deviceName)) {
         m_isRecording = true;
         emit recordingStatusChanged();
@@ -38,6 +46,19 @@ void RecordingManager::stopRecording() {
 
     m_capture->stopCapture();
     m_isRecording = false;
+    emit recordingStatusChanged();
+}
+
+void RecordingManager::setRecording(bool active) {
+    if (m_isRecording == active) return;
+
+    if (active) {
+        m_recordedData.clear();
+        m_isRecording = true;
+    } else {
+        m_isRecording = false;
+        emit recordingFinished(m_recordedData);
+    }
     emit recordingStatusChanged();
 }
 
@@ -99,3 +120,5 @@ void RecordingManager::handleCaptureError(const QString& error) {
 void RecordingManager::handlePlaybackError(const QString& error) {
     emit errorOccurred("Playback Error: " + error);
 }
+
+} // namespace magneto

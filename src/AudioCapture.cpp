@@ -4,6 +4,8 @@
 #include <iostream>
 #include <algorithm>
 
+namespace magneto {
+
 AudioCapture::AudioCapture(AudioDeviceManager* deviceManager, QObject* parent)
     : QObject(parent), m_deviceManager(deviceManager), m_captureActive(false), m_deviceInitialized(false) {
 }
@@ -105,3 +107,5 @@ void AudioCapture::onCaptureCallback(ma_device* pDevice, void* pOutput, const vo
         emit capture->audioCaptured(dataList);
     }
 }
+
+} // namespace magneto

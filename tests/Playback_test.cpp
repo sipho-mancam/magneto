@@ -6,8 +6,8 @@
 class PlaybackTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        m_deviceManager = new AudioDeviceManager();
-        m_playback = new Playback(m_deviceManager);
+        m_deviceManager = new magneto::AudioDeviceManager();
+        m_playback = new magneto::Playback(m_deviceManager);
     }
 
     void TearDown() override {
@@ -15,8 +15,8 @@ protected:
         delete m_deviceManager;
     }
 
-    AudioDeviceManager* m_deviceManager;
-    Playback* m_playback;
+    magneto::AudioDeviceManager* m_deviceManager;
+    magneto::Playback* m_playback;
 };
 
 TEST_F(PlaybackTest, InitialStateIsPlayingFalse) {

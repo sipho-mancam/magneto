@@ -4,7 +4,7 @@
 // Test fixture for the AudioDeviceManager
 class AudioDeviceManagerTest : public ::testing::Test {
 protected:
-    AudioDeviceManager manager;
+    magneto::AudioDeviceManager manager;
     void SetUp() override {
         // Setup code, if needed before each test
     }
@@ -15,7 +15,7 @@ protected:
 
 // Test case 1: Check if devices are listed
 TEST_F(AudioDeviceManagerTest, ListDevicesReturnsDevices) {
-    std::vector<AudioDeviceInfo> devices = manager.listDevices();
+    std::vector<magneto::AudioDeviceInfo> devices = manager.listDevices();
     // We don't assert size > 0 because it might be 0 in headless environments
     
     // Check if we can at least get the list without crashing

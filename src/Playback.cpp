@@ -4,6 +4,8 @@
 #include <iostream>
 #include <algorithm>
 
+namespace magneto {
+
 Playback::Playback(AudioDeviceManager* deviceManager, QObject* parent)
     : QObject(parent), m_deviceManager(deviceManager), m_playingActive(false), m_deviceInitialized(false) {
 }
@@ -126,3 +128,5 @@ void Playback::onPlaybackCallback(ma_device* pDevice, void* pOutput, const void*
         std::fill(out, out + (frameCount * playback->m_channels), 0.0f);
     }
 }
+
+} // namespace magneto

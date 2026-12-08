@@ -4,6 +4,7 @@
   "dependencies": [
     "miniaudio",
     "nlohmann-json",
-    "spdlog"
+    "spdlog",
+    "eigen3"
   ]
 }

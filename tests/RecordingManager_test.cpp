@@ -8,10 +8,10 @@
 class RecordingManagerTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        m_deviceManager = new AudioDeviceManager();
-        m_capture = new AudioCapture(m_deviceManager);
-        m_playback = new Playback(m_deviceManager);
-        m_recordingManager = new RecordingManager(m_capture, m_playback, m_deviceManager);
+        m_deviceManager = new magneto::AudioDeviceManager();
+        m_capture = new magneto::AudioCapture(m_deviceManager);
+        m_playback = new magneto::Playback(m_deviceManager);
+        m_recordingManager = new magneto::RecordingManager(m_capture, m_playback, m_deviceManager);
     }
 
     void TearDown() override {
@@ -21,10 +21,10 @@ protected:
         delete m_deviceManager;
     }
 
-    AudioDeviceManager* m_deviceManager;
-    AudioCapture* m_capture;
-    Playback* m_playback;
-    RecordingManager* m_recordingManager;
+    magneto::AudioDeviceManager* m_deviceManager;
+    magneto::AudioCapture* m_capture;
+    magneto::Playback* m_playback;
+    magneto::RecordingManager* m_recordingManager;
 };
 
 TEST_F(RecordingManagerTest, InitialState) {

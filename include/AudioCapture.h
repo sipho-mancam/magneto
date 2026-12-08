@@ -6,6 +6,8 @@
 #include <QObject>
 #include "miniaudio.h"
 
+namespace magneto {
+
 class AudioDeviceManager;
 
 class AudioCapture : public QObject {
@@ -45,3 +47,6 @@ private:
 
     static void onCaptureCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
 };
+
+} // namespace magneto
+

@@ -6,6 +6,8 @@
 #include <vector>
 #include <atomic>
 
+namespace magneto {
+
 class AudioCapture;
 class Playback;
 class AudioDeviceManager;
@@ -29,9 +31,16 @@ public:
     Q_INVOKABLE bool startRecording(const QString& deviceName);
 
     /**
-     * @brief Stops the current recording.
+     * @brief Stops the current recording and stops audio capture.
      */
     Q_INVOKABLE void stopRecording();
+
+    /**
+     * @brief Toggles the recording state without affecting the audio capture device.
+     * Useful when audio capture is already running (e.g., for VAD).
+     * @param active True to start recording, false to stop.
+     */
+    Q_INVOKABLE void setRecording(bool active);
 
     /**
      * @brief Plays back the most recent recording.
@@ -54,6 +63,7 @@ signals:
     void recordingStatusChanged();
     void playbackStatusChanged();
     void errorOccurred(const QString& error);
+    void recordingFinished(const std::vector<float>& data);
 
 private slots:
     void handleAudioCaptured(const QList<float>& data);
@@ -71,3 +81,6 @@ private:
     bool m_isPlayingRecorded = false;
     std::vector<float> m_recordedData;
 };
+
+} // namespace magneto
+

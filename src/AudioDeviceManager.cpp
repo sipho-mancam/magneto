@@ -2,6 +2,8 @@
 #include "AudioDeviceManager.h"
 #include <iostream>
 
+namespace magneto {
+
 AudioDeviceManager::AudioDeviceManager(QObject* parent) : QObject(parent) {
     ma_result result = ma_context_init(NULL, 0, NULL, &m_context);
     if (result != MA_SUCCESS) {
@@ -81,3 +83,5 @@ std::vector<AudioDeviceInfo> AudioDeviceManager::enumerateDevices() const {
 
     return devices;
 }
+
+} // namespace magneto

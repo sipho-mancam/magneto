@@ -4,10 +4,9 @@
 #include <QString>
 #include <atomic>
 #include <vector>
-#include <atomic>
-#include <QString>
-#include <QObject>
 #include "miniaudio.h"
+
+namespace magneto {
 
 class AudioDeviceManager;
 
@@ -62,3 +61,6 @@ private:
 
     static void onPlaybackCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
 };
+
+} // namespace magneto
+

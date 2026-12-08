@@ -8,6 +8,8 @@
 #include <QVariantMap>
 #include "miniaudio.h"
 
+namespace magneto {
+
 // Enum to distinguish device types
 enum class DeviceType {
     Capture,
@@ -58,3 +60,6 @@ private:
     mutable ma_context m_context;
     bool m_contextInitialized = false;
 };
+
+} // namespace magneto
+
