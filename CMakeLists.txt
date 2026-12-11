@@ -13,7 +13,7 @@ set(CMAKE_AUTORCC ON)
 
 
 # Find Qt6 and required modules
-find_package(Qt6 COMPONENTS Core Gui Quick Test Network REQUIRED)
+find_package(Qt6 6.5 COMPONENTS Core Gui Quick QuickEffects Test Network REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(Eigen3 REQUIRED)
 
@@ -22,7 +22,7 @@ find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h")
 
 # Find an installed whisper.cpp or a separately built source checkout.
 set(WHISPER_ROOT "${CMAKE_SOURCE_DIR}/../whisper.cpp" CACHE PATH "whisper.cpp installation or source root")
-set(WHISPER_MODEL_PATH "${WHISPER_ROOT}/models/ggml-medium.en.bin" CACHE FILEPATH "Default Whisper model")
+set(WHISPER_MODEL_PATH "${WHISPER_ROOT}/models/ggml-small.en.bin" CACHE FILEPATH "Default Whisper model")
 find_path(WHISPER_INCLUDE_DIRS NAMES whisper.h HINTS "${WHISPER_ROOT}/include" REQUIRED)
 find_path(GGML_INCLUDE_DIR NAMES ggml.h HINTS "${WHISPER_ROOT}/include" "${WHISPER_ROOT}/ggml/include" REQUIRED)
 find_library(WHISPER_LIB NAMES whisper HINTS "${WHISPER_ROOT}/lib" "${WHISPER_ROOT}/build/bin" REQUIRED)
@@ -44,6 +44,9 @@ add_executable(Magneto
     include/LiveTranscription.h
     include/CommandListModel.h
     include/CommandResponder.h
+    include/ChatterboxClient.h
+    include/StreamPlayer.h
+    include/SpeechOutput.h
     include/SystemMonitor.h
     src/AudioDeviceManager.cpp 
     src/AudioCapture.cpp
@@ -59,6 +62,9 @@ add_executable(Magneto
     src/LiveTranscription.cpp
     src/CommandListModel.cpp
     src/CommandResponder.cpp
+    src/ChatterboxClient.cpp
+    src/StreamPlayer.cpp
+    src/SpeechOutput.cpp
     src/SystemMonitor.cpp
 )
 target_compile_definitions(Magneto PRIVATE MAGNETO_DEFAULT_WHISPER_MODEL="${WHISPER_MODEL_PATH}")
@@ -67,6 +73,7 @@ target_link_libraries(Magneto PRIVATE
     Qt6::Core 
     Qt6::Gui 
     Qt6::Quick 
+    Qt6::QuickEffects
     Qt6::Network
     spdlog::spdlog
     Eigen3::Eigen
@@ -121,6 +128,9 @@ if(BUILD_TESTING)
         include/LiveTranscription.h
         include/CommandListModel.h
         include/CommandResponder.h
+        include/ChatterboxClient.h
+        include/StreamPlayer.h
+        include/SpeechOutput.h
         include/SystemMonitor.h
         src/AudioDeviceManager.cpp 
         src/AudioCapture.cpp
@@ -136,6 +146,9 @@ if(BUILD_TESTING)
         src/LiveTranscription.cpp
         src/CommandListModel.cpp
         src/CommandResponder.cpp
+        src/ChatterboxClient.cpp
+        src/StreamPlayer.cpp
+        src/SpeechOutput.cpp
         src/SystemMonitor.cpp
     )
 
@@ -180,7 +193,7 @@ if(BUILD_TESTING)
         src/VADManager.cpp
     )
     target_include_directories(gui_tests PRIVATE include ${MINIAUDIO_INCLUDE_DIRS} ${WHISPER_INCLUDE_DIRS} ${GGML_INCLUDE_DIR})
-    target_link_libraries(gui_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Quick Qt6::Test spdlog::spdlog ${WHISPER_LIB})
+    target_link_libraries(gui_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickEffects Qt6::Test spdlog::spdlog ${WHISPER_LIB})
     target_compile_definitions(gui_tests PRIVATE MAGNETO_QML_FILE="${CMAKE_SOURCE_DIR}/qml/main.qml")
     add_test(NAME transcription_gui COMMAND gui_tests)
     set_tests_properties(transcription_gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

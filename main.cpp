@@ -10,6 +10,7 @@
 #include "SttEngine.hpp"
 #include "LiveTranscription.h"
 #include "CommandResponder.h"
+#include "SpeechOutput.h"
 #include "SystemMonitor.h"
 
 int main(int argc, char *argv[])
@@ -28,6 +29,22 @@ int main(int argc, char *argv[])
     magneto::LiveTranscription liveTranscription(&audioCapture, &playback, &sttEngine);
     magneto::CommandResponder responder(liveTranscription.commandListModel(), &ollamaClient,
         qEnvironmentVariable("MAGNETO_OLLAMA_MODEL", "gemma4:26b"));
+    magneto::SpeechOutput speechOutput(QUrl(qEnvironmentVariable("MAGNETO_CHATTERBOX_URL",
+                                         "http://localhost:4123")),
+                                        &deviceManager, &playback, &recordingManager);
+    speechOutput.startHealthMonitoring();
+    QObject::connect(&responder, &magneto::CommandResponder::responseStarted,
+                     &speechOutput, &magneto::SpeechOutput::beginResponse);
+    QObject::connect(&responder, &magneto::CommandResponder::responseChunk,
+                     &speechOutput, &magneto::SpeechOutput::appendResponse);
+    QObject::connect(&responder, &magneto::CommandResponder::responseFinished,
+                     &speechOutput, &magneto::SpeechOutput::finishResponse);
+    QObject::connect(&responder, &magneto::CommandResponder::responseFailed,
+                     &speechOutput, &magneto::SpeechOutput::failResponse);
+    QObject::connect(&responder, &magneto::CommandResponder::responsesReset,
+                     &speechOutput, &magneto::SpeechOutput::reset);
+    QObject::connect(&speechOutput, &magneto::SpeechOutput::playbackActiveChanged,
+                     &liveTranscription, &magneto::LiveTranscription::setSpeechPlaybackActive);
     QObject::connect(&recordingManager, &magneto::RecordingManager::manualRecordingFinished,
                      &sttEngine, &SttEngine::transcribe);
 
@@ -42,6 +59,8 @@ int main(int argc, char *argv[])
     engine_qml.rootContext()->setContextProperty("magnetoEngine", &engine);
     engine_qml.rootContext()->setContextProperty("sttEngine", &sttEngine);
     engine_qml.rootContext()->setContextProperty("liveTranscription", &liveTranscription);
+    engine_qml.rootContext()->setContextProperty("commandResponder", &responder);
+    engine_qml.rootContext()->setContextProperty("speechOutput", &speechOutput);
 
     // Load the main QML view
     const QUrl url(QStringLiteral("qml/main.qml"));

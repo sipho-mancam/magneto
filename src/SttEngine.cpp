@@ -28,6 +28,13 @@ void SttEngine::setError(const QString& error) {
     emit errorOccurred(error);
 }
 
+void SttEngine::setLiveTranscript(bool live) {
+    if (m_liveTranscript == live)
+        return;
+    m_liveTranscript = live;
+    emit liveTranscriptChanged();
+}
+
 void SttEngine::transcribe(const std::vector<float>& audio) {
     if (processing() || m_live) {
         setError("A transcription is already in progress.");
@@ -36,6 +43,7 @@ void SttEngine::transcribe(const std::vector<float>& audio) {
     m_error.clear();
     emit errorChanged();
     m_transcription.clear();
+    setLiveTranscript(false);
     emit transcriptionChanged();
     if (audio.empty()) {
         setError("No audio was recorded.");
@@ -53,6 +61,7 @@ bool SttEngine::beginLive() {
     m_error.clear();
     emit errorChanged();
     m_transcription.clear();
+    setLiveTranscript(true);
     emit transcriptionChanged();
     m_live = true;
     return true;

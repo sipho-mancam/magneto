@@ -58,9 +58,11 @@ Magneto/
 ### Prerequisites
 
 - **Ubuntu Linux**
+- **Roboto fonts** (`sudo apt install fonts-roboto`).
 - **CMake** (3.16+)
 - **vcpkg** (for dependency management)
-- **Ollama** (running locally, e.g., `ollama serve`)
+- **Ollama** running and reachable from the application.
+- A running [Chatterbox TTS API](https://github.com/travisvn/chatterbox-tts-api), with its model loaded.
 - A built [whisper.cpp](https://github.com/ggml-org/whisper.cpp) checkout or installation and a downloaded GGML Whisper model.
 
 By default CMake looks for whisper.cpp in the sibling `../whisper.cpp` directory.
@@ -116,16 +118,41 @@ as they finish, including after a command has ended. The list resets when a
 new live transcription session starts.
 In this command list, bracketed and parenthesized Whisper annotations such as
 `[BLANK_AUDIO]` and `(footsteps)` are removed. Completed entries containing no
-recognized speech are omitted; transcription errors remain visible. The central
-transcription still shows the original Whisper output.
+recognized speech are omitted; transcription errors remain visible. The text below the orb shows the most recently transcribed live command; manual
+recordings show their transcription there instead. The live transcript panel
+retains the command history.
 
 After transcription finishes, completed commands with recognized speech are sent
-individually to Ollama at `http://localhost:11434`; replies or errors appear below
-their commands. Interrupted, failed, and noise-only commands are not sent. Install
-and run Ollama and pull `gemma4`, or set `MAGNETO_OLLAMA_MODEL` to another
-installed model. Manual recordings are transcribed but are not sent to Ollama.
-Starting a new live session clears the transcript and ignores replies from the
-previous session. Model responses are displayed as text, not executed or spoken.
+individually to the Ollama server configured in `main.cpp`. Replies appear
+incrementally below their commands. Interrupted, failed, and noise-only commands
+are not sent. Install and run Ollama with `gemma4:26b`, or set
+`MAGNETO_OLLAMA_MODEL` to another installed model. Manual recordings are
+transcribed but are not sent to Ollama.
+
+Replies are also sent in order to Chatterbox for streaming speech playback on
+the playback device selected in Audio Settings. For speech only, bracketed and
+parenthesized annotations, common Markdown formatting, and emoji are removed, and
+paragraph text is retained with line breaks replaced by spaces. Link labels are
+spoken, but destinations and images are omitted; the displayed response is
+unchanged. An unfinished annotation is omitted from speech. The application waits for the full
+response, joins whitespace into a single paragraph, and sends consecutive
+300-word groups, with any remaining words in the final request. Words are
+separated by spaces; groups are not split by character count. The server's
+configured text length limit still applies, and oversized requests are reported.
+Chatterbox defaults to
+`http://localhost:4123`; set `MAGNETO_CHATTERBOX_URL` to change it. Start the
+service and wait for its model to load before using speech output. A translucent
+panel over the orb shows the current speech request and slowly scrolls longer
+text; its scroll is not synchronized to individual spoken words. The orb is
+orange while responses or speech are streaming. The speech service indicator
+shows whether Chatterbox is checking, loading, ready, or unavailable; it also
+warns when no playback device is selected and displays the latest output error
+until playback starts successfully. Availability is rechecked every five
+seconds, and speech errors appear in the status area. Microphone transcription
+is suppressed during playback and for 750 ms afterward to reduce feedback; a
+command in progress is interrupted.
+Starting a new live session clears the transcript, ignores old replies, and
+cancels queued speech. Model responses are not executed as computer commands.
 
 The browser, email, and music tabs use local demo data and in-memory demo
 providers. News filters and article summaries, email read/flag/archive controls,

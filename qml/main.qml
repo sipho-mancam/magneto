@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Effects
 import "."
 import "components"
 
@@ -28,6 +29,12 @@ ApplicationWindow {
 
     ListModel { id: captureModel }
     ListModel { id: playbackModel }
+
+    Binding {
+        target: speechOutput
+        property: "deviceName"
+        value: playbackDeviceCombo.currentText
+    }
 
     function updateDeviceLists() {
         var selectedCapture = captureDeviceCombo.currentText
@@ -165,14 +172,22 @@ ApplicationWindow {
                 Layout.maximumWidth: Number.POSITIVE_INFINITY
                 spacing: 10
                 Item { Layout.fillHeight: true; Layout.maximumHeight: 25 }
-                Orb {
+                Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.fillHeight: true
                     Layout.minimumHeight: 170
                     Layout.maximumHeight: Math.min(450, parent.width)
                     Layout.preferredHeight: Math.min(450, viewport.height * 0.48)
                     Layout.preferredWidth: height
-                    listening: liveTranscription.listening
+                    Orb {
+                        anchors.fill: parent
+                        listening: liveTranscription.listening
+                        orbColor: commandResponder.streaming || speechOutput.active ? Theme.amber : Theme.cyan
+                    }
+                    SpeechOverlay {
+                        anchors.fill: parent
+                        source: speechOutput
+                    }
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
@@ -181,6 +196,39 @@ ApplicationWindow {
                     font.family: Theme.monoFont
                     font.pixelSize: 10
                     font.letterSpacing: 3
+                }
+                Text {
+                    id: speechAvailability
+                    objectName: "speechAvailability"
+                    Layout.alignment: Qt.AlignHCenter
+                    text: speechOutput.serviceStatus !== "ready"
+                          ? "SPEECH SERVICE: " + speechOutput.serviceStatus.toUpperCase()
+                          : playbackDeviceCombo.currentText.length === 0 ? "SPEECH OUTPUT: NO PLAYBACK DEVICE"
+                          : speechOutput.outputError ? "SPEECH OUTPUT: LAST ERROR" : "SPEECH SERVICE: READY"
+                    color: speechOutput.serviceStatus === "ready" && playbackDeviceCombo.currentText.length > 0
+                           && !speechOutput.outputError
+                           ? Theme.secondary : Theme.amber
+                    font.family: Theme.monoFont
+                    font.pixelSize: 10
+                }
+                Text {
+                    objectName: "speechAvailabilityDetail"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: 620
+                    Layout.fillWidth: true
+                    visible: speechOutput.serviceStatus !== "ready" || playbackDeviceCombo.currentText.length === 0
+                             || speechOutput.outputError.length > 0
+                    text: speechOutput.serviceStatus !== "ready" ? speechOutput.serviceDetail
+                          : playbackDeviceCombo.currentText.length === 0 ? "Select a playback device in Audio Settings."
+                          : speechOutput.outputError
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    font.family: Theme.monoFont
+                    font.pixelSize: 9
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
                 }
                 Item {
                     Layout.fillWidth: true
@@ -191,16 +239,31 @@ ApplicationWindow {
                         anchors.fill: parent
                         clip: true
                         TextArea {
+                            id: transcriptionText
                             objectName: "transcriptionText"
-                            text: sttEngine.transcription
+                            text: sttEngine.liveTranscript && liveTranscription.commandModel
+                                  && sttEngine.transcription.length > 0
+                                  ? liveTranscription.commandModel.latestCommand : sttEngine.transcription
+                            textFormat: TextEdit.PlainText
                             readOnly: true
                             selectByMouse: true
                             wrapMode: TextEdit.Wrap
                             horizontalAlignment: TextEdit.AlignHCenter
-                            color: Theme.text
+                            color: "#c9eeff"
                             font.family: Theme.displayFont
                             font.pixelSize: 17
                             background: null
+                            layer.enabled: GraphicsInfo.api !== GraphicsInfo.Unknown
+                                           && GraphicsInfo.api !== GraphicsInfo.Software
+                            layer.effect: MultiEffect {
+                                shadowEnabled: true
+                                shadowColor: "#70caff"
+                                shadowOpacity: 0.55
+                                shadowBlur: 0.6
+                                blurMax: 12
+                                shadowHorizontalOffset: 0
+                                shadowVerticalOffset: 0
+                            }
                             placeholderText: sttEngine.processing ? "Transcribing..." : "Ready to listen. Start live transcription or record audio."
                             placeholderTextColor: Theme.secondary
                             onTextChanged: if (liveTranscription.listening) cursorPosition = text.length
@@ -229,7 +292,8 @@ ApplicationWindow {
                         text: liveTranscription.listening ? "STOP" : "MIC"
                         Accessible.name: liveTranscription.listening ? "Stop live transcription" : "Start live transcription"
                         enabled: liveTranscription.listening || (!recordingManager.isRecording
-                                  && !recordingManager.isPlayingRecorded && !playback.isPlaying() && !sttEngine.processing)
+                                  && !recordingManager.isPlayingRecorded && !playback.isPlaying()
+                                  && !sttEngine.processing && !speechOutput.active)
                         onClicked: {
                             if (liveTranscription.listening)
                                 liveTranscription.stop()
@@ -397,7 +461,8 @@ ApplicationWindow {
                 objectName: "recordButton"
                 Layout.fillWidth: true
                 text: recordingManager.isRecording ? "Stop recording" : "Start recording"
-                enabled: !playback.isPlaying() && !recordingManager.isPlayingRecorded && !sttEngine.processing && !liveTranscription.listening
+                enabled: recordingManager.isRecording || (!speechOutput.active && !playback.isPlaying()
+                         && !recordingManager.isPlayingRecorded && !sttEngine.processing && !liveTranscription.listening)
                 onClicked: {
                     if (recordingManager.isRecording)
                         recordingManager.stopRecording()
@@ -410,7 +475,7 @@ ApplicationWindow {
                 id: playbackDeviceCombo
                 objectName: "playbackDeviceCombo"
                 Layout.fillWidth: true
-                enabled: !recordingManager.isPlayingRecorded
+                enabled: !recordingManager.isPlayingRecorded && !speechOutput.active
                 model: playbackModel
                 textRole: "name"
             }
@@ -418,7 +483,8 @@ ApplicationWindow {
                 objectName: "playbackButton"
                 Layout.fillWidth: true
                 text: recordingManager.isPlayingRecorded ? "Stop playback" : "Play recording"
-                enabled: recordingManager.isPlayingRecorded || (recordingManager.hasRecording && !recordingManager.isRecording && !liveTranscription.listening)
+                enabled: recordingManager.isPlayingRecorded || (recordingManager.hasRecording && !recordingManager.isRecording
+                         && !liveTranscription.listening && !speechOutput.active)
                 onClicked: {
                     if (recordingManager.isPlayingRecorded)
                         recordingManager.stopPlayback()
@@ -429,6 +495,10 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: speechOutput
+        function onErrorOccurred(error) { statusText.text = "Speech output error: " + error }
+    }
     Connections {
         target: sttEngine
         function onErrorOccurred(error) { statusText.text = "Transcription error: " + error }

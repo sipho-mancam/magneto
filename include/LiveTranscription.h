@@ -29,6 +29,7 @@ public:
     CommandListModel* commandListModel() { return &m_commands; }
     Q_INVOKABLE bool start(const QString& device);
     Q_INVOKABLE void stop();
+    void setSpeechPlaybackActive(bool active);
 
 signals:
     void listeningChanged();
@@ -52,6 +53,8 @@ private:
     bool m_listening = false;
     bool m_stopping = false;
     bool m_commandActive = false;
+    bool m_speechSuppressed = false;
+    std::uint64_t m_speechGeneration = 0;
     std::uint64_t m_session = 0;
 };
 

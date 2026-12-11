@@ -2,7 +2,6 @@
 #include <QNetworkRequest>
 #include <QNetworkReply>
 #include <QUrl>
-#include <iostream>
 
 namespace magneto {
 
@@ -105,6 +104,7 @@ void OllamaClient::sendRequest(const std::string& endpoint,
         StreamCallback onStream;
         ErrorCallback onError;
         bool stream;
+        bool failed = false;
     };
     auto state = std::make_shared<RequestState>();
     state->onComplete = onComplete;
@@ -112,56 +112,70 @@ void OllamaClient::sendRequest(const std::string& endpoint,
     state->onError = onError;
     state->stream = stream;
 
-    QObject::connect(reply, &QNetworkReply::readyRead, [reply, state]() {
-        QByteArray data = reply->readAll();
-        if (data.isEmpty()) return;
-
-        if (!state->stream) {
-            state->buffer.append(data.toStdString());
-        } else if (state->onStream) {
-            state->buffer.append(data.toStdString());
-            
-            size_t pos;
-            while ((pos = state->buffer.find('\n')) != std::string::npos) {
-                std::string line = state->buffer.substr(0, pos);
-                state->buffer.erase(0, pos + 1);
-                
-                if (line.empty()) continue;
-
-                try {
-                    auto j = JSON::parse(line);
-                    state->onStream(j);
-                } catch (const JSON::parse_error& e) {
-                    // If it's not a full JSON yet, we might need more data.
-                    // Since we're splitting by newline, it should be a full object.
-                    // If it fails, it might be a partial line that didn't end in \n
-                    // but for Ollama, \n is the delimiter.
-                }
-            }
+    const auto parseLine = [state](const std::string& line) {
+        if (line.empty() || line == "\r")
+            return;
+        try {
+            const auto json = JSON::parse(line);
+            if (state->onStream)
+                state->onStream(json);
+        } catch (const JSON::parse_error& error) {
+            state->failed = true;
+            if (state->onError)
+                state->onError("Invalid streamed JSON: " + std::string(error.what()));
         }
-    });
+    };
+    const auto readAvailable = [reply, state, parseLine]() {
+        state->buffer.append(reply->readAll().toStdString());
+        if (!state->stream || state->failed)
+            return;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 400)
+            return;
+        std::size_t pos;
+        while (!state->failed && (pos = state->buffer.find('\n')) != std::string::npos) {
+            const std::string line = state->buffer.substr(0, pos);
+            state->buffer.erase(0, pos + 1);
+            if (line.size() > 1024 * 1024) {
+                state->failed = true;
+                if (state->onError)
+                    state->onError("Ollama stream line exceeds the size limit.");
+                break;
+            }
+            parseLine(line);
+        }
+        if (!state->failed && state->buffer.size() > 1024 * 1024) {
+            state->failed = true;
+            if (state->onError)
+                state->onError("Ollama stream line exceeds the size limit.");
+        }
+        if (state->failed)
+            reply->abort();
+    };
+    QObject::connect(reply, &QNetworkReply::readyRead, this, readAvailable);
 
-    QObject::connect(reply, &QNetworkReply::finished, [reply, state]() {
+    QObject::connect(reply, &QNetworkReply::finished, this, [reply, state, parseLine, readAvailable]() {
+        if (state->failed) {
+            reply->deleteLater();
+            return;
+        }
+        readAvailable();
+        if (state->failed) {
+            reply->deleteLater();
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             if (state->onError) {
                 state->onError(reply->errorString().toStdString());
             }
         } else {
             if (state->stream) {
-                // In streaming mode, the last chunk might not have a \n
-                if (!state->buffer.empty() && state->onStream) {
-                    try {
-                        auto j = JSON::parse(state->buffer);
-                        state->onStream(j);
-                    } catch (...) {}
-                }
-                if (state->onComplete) {
-                    state->onComplete({}); // Empty JSON for completion in stream mode or signal end
-                }
+                if (!state->buffer.empty())
+                    parseLine(state->buffer);
+                if (!state->failed && state->onComplete)
+                    state->onComplete({});
             } else {
-                // Non-streaming mode
                 try {
-                    state->buffer.append(reply->readAll().toStdString());
                     auto j = JSON::parse(state->buffer);
                     if (state->onComplete) {
                         state->onComplete(j);

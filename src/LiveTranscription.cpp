@@ -3,6 +3,7 @@
 #include "Playback.h"
 #include "SttEngine.hpp"
 #include <QMetaObject>
+#include <QTimer>
 
 namespace magneto {
 
@@ -24,7 +25,7 @@ LiveTranscription::~LiveTranscription() {
 bool LiveTranscription::start(const QString& device) {
     if (m_listening)
         return true;
-    if (m_capture->isCapturing() || m_playback->isPlaying()) {
+    if (m_capture->isCapturing() || m_playback->isPlaying() || m_speechSuppressed) {
         emit errorOccurred("Stop recording or playback before starting live transcription.");
         return false;
     }
@@ -43,9 +44,23 @@ bool LiveTranscription::start(const QString& device) {
 }
 
 void LiveTranscription::onAudio(const QList<float>& data) {
-    if (!m_listening)
+    if (!m_listening || m_speechSuppressed)
         return;
     handleEvents(m_segmenter.process(data.constData(), data.size()));
+}
+
+void LiveTranscription::setSpeechPlaybackActive(bool active) {
+    const auto generation = ++m_speechGeneration;
+    if (active) {
+        m_speechSuppressed = true;
+        m_segmenter.reset();
+        cancelCommand();
+    } else {
+        QTimer::singleShot(750, this, [this, generation]() {
+            if (generation == m_speechGeneration)
+                m_speechSuppressed = false;
+        });
+    }
 }
 
 void LiveTranscription::handleEvents(std::vector<SpeechSegmenter::Event> events) {

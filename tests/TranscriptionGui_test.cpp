@@ -1,12 +1,15 @@
 #include <QtTest>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlProperty>
 #include <QJSValue>
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
 #include <QSignalSpy>
+#include <QSGRendererInterface>
 #include <QAbstractItemModelTester>
+#include <QFontInfo>
 #include "SttEngine.hpp"
 #include "SpeechSegmenter.h"
 #include "LiveTranscription.h"
@@ -14,6 +17,8 @@
 #include "AudioCapture.h"
 #include "Playback.h"
 #include <miniaudio.h>
+#include <cmath>
+#include <numbers>
 
 static QQuickItem* visualChild(QQuickItem* parent, const QString& name) {
     if (parent->objectName() == name)
@@ -38,6 +43,7 @@ static QImage grabItem(QQuickItem* item) {
 class GuiStub : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString transcription MEMBER transcription NOTIFY transcriptionChanged)
+    Q_PROPERTY(bool liveTranscript MEMBER liveTranscript NOTIFY liveTranscriptChanged)
     Q_PROPERTY(QString error MEMBER error NOTIFY errorChanged)
     Q_PROPERTY(bool processing MEMBER processing NOTIFY processingChanged)
     Q_PROPERTY(bool isRecording MEMBER isRecording NOTIFY recordingStatusChanged)
@@ -45,6 +51,13 @@ class GuiStub : public QObject {
     Q_PROPERTY(bool hasRecording MEMBER hasRecording NOTIFY recordingStatusChanged)
     Q_PROPERTY(bool listening MEMBER listening NOTIFY listeningChanged)
     Q_PROPERTY(bool commandActive MEMBER commandActive NOTIFY commandActiveChanged)
+    Q_PROPERTY(bool active MEMBER active NOTIFY activeChanged)
+    Q_PROPERTY(bool streaming MEMBER streaming NOTIFY streamingChanged)
+    Q_PROPERTY(QString deviceName MEMBER deviceName NOTIFY deviceNameChanged)
+    Q_PROPERTY(QString serviceStatus MEMBER serviceStatus NOTIFY serviceStatusChanged)
+    Q_PROPERTY(QString serviceDetail MEMBER serviceDetail NOTIFY serviceStatusChanged)
+    Q_PROPERTY(QString outputError MEMBER outputError NOTIFY outputErrorChanged)
+    Q_PROPERTY(QString currentText MEMBER currentText NOTIFY currentTextChanged)
     Q_PROPERTY(QAbstractItemModel* commandModel MEMBER commandModel CONSTANT)
     Q_PROPERTY(int cpuPercent MEMBER cpuPercent NOTIFY metricsChanged)
     Q_PROPERTY(qulonglong memoryUsedKiB MEMBER memoryUsedKiB NOTIFY metricsChanged)
@@ -52,6 +65,7 @@ class GuiStub : public QObject {
     Q_PROPERTY(int gpuPercent MEMBER gpuPercent NOTIFY metricsChanged)
 public:
     QString transcription;
+    bool liveTranscript = false;
     QString error;
     bool processing = false;
     bool isRecording = false;
@@ -59,6 +73,13 @@ public:
     bool hasRecording = false;
     bool listening = false;
     bool commandActive = false;
+    bool active = false;
+    bool streaming = false;
+    QString deviceName;
+    QString serviceStatus = "checking";
+    QString serviceDetail = "Checking Chatterbox service.";
+    QString outputError;
+    QString currentText;
     QAbstractItemModel* commandModel = nullptr;
     int cpuPercent = -1;
     qulonglong memoryUsedKiB = 0;
@@ -93,6 +114,7 @@ public:
     Q_INVOKABLE void stopPlayback() { isPlayingRecorded = false; emit playbackStatusChanged(); }
 signals:
     void transcriptionChanged();
+    void liveTranscriptChanged();
     void errorChanged();
     void processingChanged();
     void recordingStatusChanged();
@@ -100,6 +122,13 @@ signals:
     void devicesChanged();
     void listeningChanged();
     void commandActiveChanged();
+    void activeChanged();
+    void streamingChanged();
+    void deviceNameChanged();
+    void serviceStatusChanged();
+    void outputErrorChanged();
+    void currentTextChanged();
+    void speechSegmentStarted();
     void commandStarted();
     void commandEnded();
     void commandCancelled();
@@ -114,7 +143,7 @@ private slots:
     void displaysSystemMetricsAndUnavailableValues() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -159,7 +188,7 @@ private slots:
     void orbAnimatesFasterAndCanChangeColor() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -203,6 +232,196 @@ private slots:
             QVERIFY(first.save(QString::fromLocal8Bit(screenshot)));
     }
 
+    void streamingChangesOrbAndUsesSelectedDevice() {
+        GuiStub stub;
+        stub.devices = {
+            QVariantMap{{"name", "Speakers A"}, {"type", 1}},
+            QVariantMap{{"name", "Speakers B"}, {"type", 1}}
+        };
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor",
+                                 "audioCapture", "playback", "recordingManager", "sttEngine",
+                                 "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto* orb = visualChild(window->contentItem(), "orb");
+        auto* record = window->findChild<QObject*>("recordButton");
+        auto* playback = window->findChild<QObject*>("playbackDeviceCombo");
+        auto* status = window->findChild<QObject*>("statusText");
+        QVERIFY(orb && record && playback && status);
+        QCOMPARE(orb->property("orbColor").value<QColor>(), QColor("#1eeed7"));
+        QCOMPARE(stub.deviceName, QString("Speakers A"));
+        QVERIFY(playback->setProperty("currentIndex", 1));
+        QCOMPARE(stub.deviceName, QString("Speakers B"));
+        stub.streaming = true;
+        emit stub.streamingChanged();
+        QCOMPARE(orb->property("orbColor").value<QColor>(), QColor("#fba83c"));
+        stub.active = true;
+        emit stub.activeChanged();
+        QVERIFY(!record->property("enabled").toBool());
+        stub.streaming = false;
+        emit stub.streamingChanged();
+        QCOMPARE(orb->property("orbColor").value<QColor>(), QColor("#fba83c"));
+        stub.active = false;
+        emit stub.activeChanged();
+        QCOMPARE(orb->property("orbColor").value<QColor>(), QColor("#1eeed7"));
+        emit stub.errorOccurred("Service unavailable");
+        QVERIFY(status->property("text").toString().contains("Service unavailable"));
+    }
+
+    void showsAndScrollsCurrentSpeechOverOrb() {
+        GuiStub stub;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor",
+                                 "audioCapture", "playback", "recordingManager", "sttEngine",
+                                 "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* orb = visualChild(window->contentItem(), "orb");
+        auto* overlay = visualChild(window->contentItem(), "speechOverlay");
+        auto* text = visualChild(window->contentItem(), "speechOverlayText");
+        auto* caption = visualChild(window->contentItem(), "speechOverlayCaption");
+        QVERIFY(orb && overlay && text && caption);
+        QVERIFY(!overlay->isVisible());
+        stub.currentText = QString("A calm spoken response with several words. ").repeated(80);
+        emit stub.currentTextChanged();
+        emit stub.speechSegmentStarted();
+        QTRY_VERIFY(overlay->isVisible());
+        QCOMPARE(text->property("text").toString(), stub.currentText);
+        const QColor textColor = text->property("color").value<QColor>();
+        QCOMPARE(textColor.red(), textColor.green());
+        QCOMPARE(textColor.green(), textColor.blue());
+        QCOMPARE(textColor.alpha(), 128);
+        QCOMPARE(text->property("font").value<QFont>().pixelSize(), 10);
+        QCOMPARE(QFontInfo(text->property("font").value<QFont>()).family(), QString("Roboto"));
+        QCOMPARE(QFontInfo(caption->property("font").value<QFont>()).family(), QString("Roboto"));
+        QCOMPARE(overlay->property("color").value<QColor>().alpha(), 128);
+        QCOMPARE(overlay->property("radius").toReal(), 0.0);
+        for (const QSize size : {QSize(1360, 780), QSize(1920, 1080)}) {
+            window->resize(size);
+            QTest::qWait(100);
+            const QRectF orbRect = orb->mapRectToScene(orb->boundingRect());
+            const QRectF overlayRect = overlay->mapRectToScene(overlay->boundingRect());
+            QCOMPARE(overlayRect, orbRect);
+        }
+        const QByteArray screenshot = qgetenv("MAGNETO_TEST_SPEECH_OVERLAY_SCREENSHOT");
+        if (!screenshot.isEmpty())
+            QVERIFY(window->grabWindow().save(QString::fromLocal8Bit(screenshot)));
+        QTRY_VERIFY_WITH_TIMEOUT(text->y() < -0.5, 3000);
+        const qreal beforeRestart = text->y();
+        emit stub.speechSegmentStarted();
+        QTRY_VERIFY(text->y() > beforeRestart);
+        stub.currentText = "Short response.";
+        emit stub.currentTextChanged();
+        emit stub.speechSegmentStarted();
+        QTest::qWait(50);
+        QCOMPARE(text->property("text").toString(), stub.currentText);
+        QCOMPARE(text->y(), 0.0);
+        stub.currentText.clear();
+        emit stub.currentTextChanged();
+        QTRY_VERIFY(!overlay->isVisible());
+        QCOMPARE(text->y(), 0.0);
+    }
+
+    void showsSpeechServiceAvailabilityAndDeviceErrors() {
+        GuiStub stub;
+        stub.devices = {QVariantMap{{"name", "Speakers"}, {"type", 1}}};
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor",
+                                 "audioCapture", "playback", "recordingManager", "sttEngine",
+                                 "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QObject* root = engine.rootObjects().first();
+        QObject* status = root->findChild<QObject*>("speechAvailability");
+        QObject* detail = root->findChild<QObject*>("speechAvailabilityDetail");
+        QVERIFY(status && detail);
+        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: CHECKING"));
+        stub.serviceStatus = "loading";
+        stub.serviceDetail = "Loading model";
+        emit stub.serviceStatusChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: LOADING"));
+        QCOMPARE(detail->property("text").toString(), QString("Loading model"));
+        QVERIFY(detail->property("visible").toBool());
+        stub.serviceStatus = "unavailable";
+        stub.serviceDetail = "Model failed";
+        emit stub.serviceStatusChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: UNAVAILABLE"));
+        QCOMPARE(detail->property("text").toString(), QString("Model failed"));
+        auto* window = qobject_cast<QQuickWindow*>(root);
+        auto* statusItem = qobject_cast<QQuickItem*>(status);
+        auto* detailItem = qobject_cast<QQuickItem*>(detail);
+        QVERIFY(window && statusItem && detailItem);
+        window->resize(1360, 780);
+        stub.serviceDetail = QString(250, 'x');
+        emit stub.serviceStatusChanged();
+        QTest::qWait(100);
+        auto* transcription = visualChild(window->contentItem(), "transcriptionText");
+        QVERIFY(transcription);
+        QVERIFY(statusItem->mapRectToScene(statusItem->boundingRect()).bottom()
+                <= detailItem->mapRectToScene(detailItem->boundingRect()).top());
+        QVERIFY(detailItem->mapRectToScene(detailItem->boundingRect()).bottom()
+                <= transcription->mapRectToScene(transcription->boundingRect()).top());
+        stub.serviceStatus = "ready";
+        stub.serviceDetail = "Chatterbox model is ready.";
+        emit stub.serviceStatusChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: READY"));
+        QVERIFY(!detail->property("visible").toBool());
+        stub.outputError = "Playback device failed";
+        emit stub.outputErrorChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH OUTPUT: LAST ERROR"));
+        QCOMPARE(detail->property("text").toString(), QString("Playback device failed"));
+        stub.outputError.clear();
+        emit stub.outputErrorChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: READY"));
+        stub.devices.clear();
+        emit stub.devicesChanged();
+        QCOMPARE(status->property("text").toString(), QString("SPEECH OUTPUT: NO PLAYBACK DEVICE"));
+        QVERIFY(detail->property("visible").toBool());
+        QVERIFY(detail->property("text").toString().contains("Audio Settings"));
+    }
+
+    void speechPlaybackInterruptsAndSuppressesLiveCapture() {
+        magneto::AudioDeviceManager devices;
+        auto* context = devices.getContext();
+        QVERIFY(context);
+        ma_context_uninit(context);
+        const ma_backend backend = ma_backend_null;
+        QCOMPARE(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+        magneto::AudioCapture capture(&devices);
+        magneto::Playback playback(&devices);
+        SttEngine stt("/nonexistent/magneto-model.bin");
+        magneto::LiveTranscription live(&capture, &playback, &stt);
+        QSignalSpy starts(&live, &magneto::LiveTranscription::commandStarted);
+        QSignalSpy cancelled(&live, &magneto::LiveTranscription::commandCancelled);
+        QVERIFY(live.start("NULL Capture Device"));
+        QList<float> voice(441 * 20);
+        for (qsizetype i = 0; i < voice.size(); ++i)
+            voice[i] = 0.2f * std::sin(2.0 * std::numbers::pi * 2000.0 * i / 44100.0);
+        emit capture.audioCaptured(voice);
+        QCOMPARE(starts.count(), 1);
+        live.setSpeechPlaybackActive(true);
+        QCOMPARE(cancelled.count(), 1);
+        emit capture.audioCaptured(voice);
+        QCOMPARE(starts.count(), 1);
+        live.setSpeechPlaybackActive(false);
+        QTest::qWait(100);
+        emit capture.audioCaptured(voice);
+        QCOMPARE(starts.count(), 1);
+        QTest::qWait(750);
+        emit capture.audioCaptured(voice);
+        QCOMPARE(starts.count(), 2);
+        live.setSpeechPlaybackActive(true);
+    }
+
     void audioControlsRemainAvailable() {
         GuiStub stub;
         stub.devices = {
@@ -211,7 +430,7 @@ private slots:
             QVariantMap{{"name", "Speakers"}, {"type", 1}}
         };
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -257,7 +476,7 @@ private slots:
     void dashboardResizesAndShowsDemoModules() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -308,7 +527,7 @@ private slots:
     void servicesPanelStaysTenPixelsFromRightEdge() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -337,7 +556,7 @@ private slots:
     void demoModulesSupportLocalInteractions() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -417,7 +636,7 @@ private slots:
     void waveformAmplifiesDisplayOnly() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -438,7 +657,7 @@ private slots:
     void displaysTranscriptionAndErrors() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"}) {
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"}) {
             engine.rootContext()->setContextProperty(name, &stub);
         }
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
@@ -459,10 +678,100 @@ private slots:
         QTRY_VERIFY(status->property("text").toString().contains(stub.error));
     }
 
+    void showsLatestCommandAndPreservesManualTranscription() {
+        GuiStub stub;
+        magneto::CommandListModel commands;
+        stub.commandModel = &commands;
+        stub.liveTranscript = true;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor",
+                                 "audioCapture", "playback", "recordingManager", "sttEngine",
+                                 "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(100);
+        auto* text = visualChild(window->contentItem(), "transcriptionText");
+        QVERIFY(text);
+        const int first = commands.startCommand();
+        commands.segmentQueued(first);
+        commands.segmentQueued(first);
+        commands.segmentReady(first, "First command");
+        stub.transcription = "First command";
+        emit stub.transcriptionChanged();
+        QTRY_COMPARE(text->property("text").toString(), QString("First command"));
+        const int second = commands.startCommand();
+        commands.segmentQueued(second);
+        commands.segmentReady(second, "Second command");
+        stub.transcription = "First command Second command";
+        emit stub.transcriptionChanged();
+        QTRY_COMPARE(text->property("text").toString(), QString("Second command"));
+        commands.segmentReady(first, "late text");
+        QCOMPARE(text->property("text").toString(), QString("Second command"));
+        stub.listening = false;
+        emit stub.listeningChanged();
+        QCOMPARE(text->property("text").toString(), QString("Second command"));
+
+        const QColor tint = text->property("color").value<QColor>();
+        QVERIFY(tint.blue() > tint.red());
+        const QImage rendered = grabItem(text);
+        QVERIFY(!rendered.isNull());
+        bool blueText = false;
+        for (int y = 0; y < rendered.height() && !blueText; ++y) {
+            for (int x = 0; x < rendered.width(); ++x) {
+                const QColor pixel = rendered.pixelColor(x, y);
+                if (pixel.alpha() > 100 && pixel.blue() > pixel.red() + 10) {
+                    blueText = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY(blueText);
+        if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+            QQmlProperty layerEnabled(text, "layer.enabled");
+            QVERIFY(layerEnabled.isValid());
+            QVERIFY(layerEnabled.read().toBool());
+            const QRect region = text->mapRectToScene(text->boundingRect()).toAlignedRect();
+            QVERIFY(region.isValid());
+            const QImage withGlow = window->grabWindow().copy(region);
+            QVERIFY(!withGlow.isNull());
+            QVERIFY(layerEnabled.write(false));
+            QTest::qWait(100);
+            const QImage withoutGlow = window->grabWindow().copy(region);
+            QVERIFY(!withoutGlow.isNull());
+            QCOMPARE(withGlow.size(), withoutGlow.size());
+            quint64 glowBlue = 0;
+            quint64 plainBlue = 0;
+            for (int y = 0; y < withGlow.height(); ++y) {
+                for (int x = 0; x < withGlow.width(); ++x) {
+                    glowBlue += withGlow.pixelColor(x, y).blue();
+                    plainBlue += withoutGlow.pixelColor(x, y).blue();
+                }
+            }
+            QVERIFY2(glowBlue > plainBlue,
+                     qPrintable(QString("Glow blue %1, plain blue %2").arg(glowBlue).arg(plainBlue)));
+        }
+
+        stub.liveTranscript = false;
+        stub.transcription = "Manual recording";
+        emit stub.liveTranscriptChanged();
+        emit stub.transcriptionChanged();
+        QCOMPARE(text->property("text").toString(), QString("Manual recording"));
+        stub.liveTranscript = true;
+        stub.transcription.clear();
+        emit stub.liveTranscriptChanged();
+        emit stub.transcriptionChanged();
+        QCOMPARE(text->property("text").toString(), QString());
+        commands.clear();
+    }
+
     void liveButtonRemainsAvailableWhileProcessing() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -482,7 +791,7 @@ private slots:
     void displaysCommandBoundaries() {
         GuiStub stub;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -517,7 +826,7 @@ private slots:
         magneto::CommandListModel commands;
         stub.commandModel = &commands;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -553,7 +862,7 @@ private slots:
         QAbstractItemModelTester modelTester(&commands, QAbstractItemModelTester::FailureReportingMode::QtTest);
         stub.commandModel = &commands;
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -659,7 +968,7 @@ private slots:
         GuiStub stub;
         SttEngine stt(QString::fromLocal8Bit(model));
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.rootContext()->setContextProperty("sttEngine", &stt);
         engine.rootContext()->setContextProperty("liveTranscription", &stub);
@@ -686,7 +995,7 @@ private slots:
         GuiStub stub;
         SttEngine stt(QString::fromLocal8Bit(model));
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager", "liveTranscription"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager", "liveTranscription"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.rootContext()->setContextProperty("sttEngine", &stt);
         engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
@@ -770,7 +1079,7 @@ private slots:
         QSignalSpy starts(&live, &magneto::LiveTranscription::commandStarted);
         QSignalSpy ends(&live, &magneto::LiveTranscription::commandEnded);
         QQmlApplicationEngine engine;
-        for (const char* name : {"deviceManager", "systemMonitor", "audioCapture", "playback", "recordingManager"})
+        for (const char* name : {"deviceManager", "commandResponder", "speechOutput", "systemMonitor", "audioCapture", "playback", "recordingManager"})
             engine.rootContext()->setContextProperty(name, &stub);
         engine.rootContext()->setContextProperty("sttEngine", &stt);
         engine.rootContext()->setContextProperty("liveTranscription", &live);

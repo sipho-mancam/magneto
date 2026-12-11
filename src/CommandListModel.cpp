@@ -82,11 +82,23 @@ QHash<int, QByteArray> CommandListModel::roleNames() const {
             {ResponseRole, "responseText"}, {ResponseStateRole, "responseState"}};
 }
 
+QString CommandListModel::latestCommand() const {
+    for (auto it = m_visibleCommands.rbegin(); it != m_visibleCommands.rend(); ++it) {
+        const auto& text = m_commands[static_cast<std::size_t>(*it)].text;
+        if (hasSpeech(text))
+            return text;
+    }
+    return {};
+}
+
 void CommandListModel::clear() {
+    const bool hadCommand = !latestCommand().isEmpty();
     beginResetModel();
     m_commands.clear();
     m_visibleCommands.clear();
     endResetModel();
+    if (hadCommand)
+        emit latestCommandChanged();
 }
 
 int CommandListModel::startCommand() {
@@ -100,6 +112,7 @@ int CommandListModel::startCommand() {
 }
 
 void CommandListModel::changed(int command) {
+    const QString previousLatest = latestCommand();
     auto& entry = m_commands.at(static_cast<std::size_t>(command));
     const bool finished = entry.ended && entry.pending == 0;
     entry.text = withoutAnnotations(entry.rawText, finished);
@@ -120,6 +133,8 @@ void CommandListModel::changed(int command) {
             emit commandReady(command, entry.text);
         }
     }
+    if (previousLatest != latestCommand())
+        emit latestCommandChanged();
 }
 
 void CommandListModel::segmentQueued(int command) {
@@ -171,12 +186,18 @@ void CommandListModel::setResponsePending(int command) {
     updateResponse(command, {}, "Waiting for Ollama...");
 }
 
+void CommandListModel::setResponseStreaming(int command, const QString& response) {
+    updateResponse(command, response, "Receiving response...");
+}
+
 void CommandListModel::setResponse(int command, const QString& response) {
     updateResponse(command, response, "Response");
 }
 
 void CommandListModel::setResponseError(int command, const QString& error) {
-    updateResponse(command, error, "Ollama error");
+    const auto& entry = m_commands.at(static_cast<std::size_t>(command));
+    const QString response = entry.response.isEmpty() ? error : entry.response + "\n\n" + error;
+    updateResponse(command, response, "Ollama error");
 }
 
 void CommandListModel::updateResponse(int command, const QString& response, const QString& state) {

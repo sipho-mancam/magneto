@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "CommandListModel.h"
+#include <QSignalSpy>
 
 namespace {
 QString text(const magneto::CommandListModel& model, int row) {
@@ -27,6 +28,36 @@ TEST(CommandListModelTest, GroupsLateSegmentsByCommand) {
     EXPECT_EQ(text(model, second), "Second command");
     EXPECT_EQ(status(model, first), "Complete");
     EXPECT_EQ(status(model, second), "Complete");
+}
+
+TEST(CommandListModelTest, LatestCommandIgnoresLateOlderSegmentsAndResets) {
+    magneto::CommandListModel model;
+    QSignalSpy changes(&model, &magneto::CommandListModel::latestCommandChanged);
+    const int first = model.startCommand();
+    model.segmentQueued(first);
+    model.segmentQueued(first);
+    model.segmentReady(first, "Open");
+    EXPECT_EQ(model.latestCommand(), "Open");
+    const int second = model.startCommand();
+    model.segmentQueued(second);
+    EXPECT_EQ(model.latestCommand(), "Open");
+    model.segmentReady(second, "Turn on [noise] lights");
+    EXPECT_EQ(model.latestCommand(), "Turn on lights");
+    const auto count = changes.size();
+    model.segmentReady(first, "the browser");
+    EXPECT_EQ(text(model, 0), "Open the browser");
+    EXPECT_EQ(model.latestCommand(), "Turn on lights");
+    EXPECT_EQ(changes.size(), count);
+    model.endCommand(first, false);
+    model.endCommand(second, false);
+    const int noise = model.startCommand();
+    model.segmentQueued(noise);
+    model.segmentReady(noise, "[BLANK_AUDIO]");
+    model.endCommand(noise, false);
+    EXPECT_EQ(model.latestCommand(), "Turn on lights");
+    model.clear();
+    EXPECT_TRUE(model.latestCommand().isEmpty());
+    EXPECT_EQ(changes.size(), count + 1);
 }
 
 TEST(CommandListModelTest, PreservesErrorsAndInterruptedCommands) {
