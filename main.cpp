@@ -7,6 +7,8 @@
 #include "RecordingManager.h"
 #include "OllamaClient.h"
 #include "MagnetoEngine.h"
+#include "SttEngine.hpp"
+#include "LiveTranscription.h"
 
 int main(int argc, char *argv[])
 {
@@ -18,6 +20,11 @@ int main(int argc, char *argv[])
     magneto::RecordingManager recordingManager(&audioCapture, &playback, &deviceManager);
     magneto::OllamaClient ollamaClient("http://localhost:11434");
     magneto::MagnetoEngine engine(&deviceManager, &audioCapture, &recordingManager, &playback, &ollamaClient);
+    const QString modelPath = qEnvironmentVariable("MAGNETO_WHISPER_MODEL", MAGNETO_DEFAULT_WHISPER_MODEL);
+    SttEngine sttEngine(modelPath);
+    magneto::LiveTranscription liveTranscription(&audioCapture, &playback, &sttEngine);
+    QObject::connect(&recordingManager, &magneto::RecordingManager::manualRecordingFinished,
+                     &sttEngine, &SttEngine::transcribe);
 
     QQmlApplicationEngine engine_qml;
 
@@ -27,6 +34,8 @@ int main(int argc, char *argv[])
     engine_qml.rootContext()->setContextProperty("playback", &playback);
     engine_qml.rootContext()->setContextProperty("recordingManager", &recordingManager);
     engine_qml.rootContext()->setContextProperty("magnetoEngine", &engine);
+    engine_qml.rootContext()->setContextProperty("sttEngine", &sttEngine);
+    engine_qml.rootContext()->setContextProperty("liveTranscription", &liveTranscription);
 
     // Load the main QML view
     const QUrl url(QStringLiteral("qml/main.qml"));

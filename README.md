@@ -1,0 +1,141 @@
+# Magneto
+
+Magneto is an AI-powered studio designed for seamless, hands-free computer interaction. It leverages voice commands to interact with a user's system, using advanced audio processing, Voice Activity Detection (VAD), and Large Language Models (LLMs) via the Ollama API.
+
+## 🚀 Features
+
+- **Audio Recording and Transcription**: Transcribe selected microphone audio locally with whisper.cpp, either live or after manual recording.
+- **Intelligent Voice Activity Detection (VAD)**: Uses RMS and Zero Crossing Rate (ZCR) to distinguish between speech and ambient noise, ensuring precise recording.
+- **LLM Integration**: Fully supports the Ollama API for powerful, local, and private language model processing (e.g., Gemma 4).
+- **Advanced Signal Processing**: Utilizes `Eigen3` and FFT for noise reduction (Spectral Subtraction) to improve voice clarity.
+- **Modular Architecture**: Built with C++20 and Qt6, following a highly decoupled design for easy extension (e.g., adding new STT/TTS engines).
+- **Feedback**: A QML-based GUI displays recording, transcription, and playback status.
+
+LLM response handling, computer control, and TTS are not yet integrated with transcription.
+
+## 🛠️ Technology Stack
+
+- **Language**: C++20
+- **Framework**: Qt6 (Core, Gui, Quick, Network, Test)
+- **Audio I/O**: `miniaudio`
+- **Speech recognition**: `whisper.cpp` and a compatible GGML model
+- **Linear Algebra & FFT**: `Eigen3`
+- **JSON Handling**: `nlohmann/json`
+- **Logging**: `spdlog`
+- **AI Backend**: [Ollama](https://ollama.ai/)
+- **Build System**: CMake with vcpkg
+
+## 📁 Project Structure
+
+```text
+Magneto/
+├── CMakeLists.txt          # Main build configuration
+├── CMakePresets.json       # Preconfigured build presets
+├── vcpkg.json              # Dependency manifest
+├── main.cpp                # Application entry point
+├── include/                # Public header files
+│   ├── AudioCapture.h      # Audio input management
+│   ├── AudioDeviceManager.h# Hardware device enumeration
+│   ├── MagnetoEngine.h     # Core orchestration logic
+│   ├── OllamaClient.h      # Ollama API integration
+│   ├── Playback.h          # Audio output management
+│   ├── RecordingManager.h  # Recording lifecycle management
+│   ├── VADManager.h        # Voice Activity Detection logic
+│   └── ...                 # Other headers
+├── src/                    # Implementation files
+│   ├── AudioCapture.cpp
+│   ├── MagnetoEngine.cpp
+│   ├── OllamaClient.cpp
+│   └── ...                 # Other implementations
+├── qml/                    # QML User Interface files
+├── tests/                  # Unit tests (GoogleTest & QTest)
+└── build/                  # Build artifacts (ignored by git)
+```
+
+## 🏗️ Building and Running
+
+### Prerequisites
+
+- **Ubuntu Linux**
+- **CMake** (3.16+)
+- **vcpkg** (for dependency management)
+- **Ollama** (running locally, e.g., `ollama serve`)
+- A built [whisper.cpp](https://github.com/ggml-org/whisper.cpp) checkout or installation and a downloaded GGML Whisper model.
+
+By default CMake looks for whisper.cpp in the sibling `../whisper.cpp` directory.
+Set `-DWHISPER_ROOT=/path/to/whisper.cpp` during configuration if it is elsewhere.
+The default model is `${WHISPER_ROOT}/models/ggml-medium.en.bin`; set
+`-DWHISPER_MODEL_PATH=/path/to/model.bin` at configure time or the
+`MAGNETO_WHISPER_MODEL` environment variable at runtime to use another model.
+See the whisper.cpp model download instructions for obtaining a model.
+
+### Build Instructions
+
+Using the provided CMake presets:
+
+1. **Configure and Build (Debug mode):**
+   ```bash
+   cmake --preset default-debug
+   cmake --build --preset debug
+   ```
+
+2. **Build (Release mode):**
+   ```bash
+   cmake --preset default-release
+   cmake --build --preset release
+   ```
+
+3. **Run the Application:**
+   ```bash
+   ./build/debug/Magneto
+   ```
+
+Open **Audio Settings** in the top bar to select capture and playback devices,
+start or stop a manual recording, and play it back. Stopping a recording starts
+transcription; recognized text appears in the center of the dashboard. Inference
+runs in the background; errors such as a missing model appear in the status area.
+
+For live transcription, select a capture device in **Audio Settings** and press
+the **MIC** button in the center. Press it again to stop. VAD identifies speech,
+retaining a short lead-in; speech is
+transcribed at short pauses, after about four seconds of continuous speech, or
+when speech ends. Stopping
+flushes the remaining speech, and queued transcription continues in the
+background. Latency and recognition quality depend on the model, hardware,
+microphone, and VAD thresholds. If more than 30 seconds of speech would be queued,
+listening stops with an error instead of silently discarding queued audio.
+
+VAD analyzes 10 ms frames and marks the start of a command when speech is
+detected and its end after two consecutive seconds without detected speech. Shorter pauses remain part of
+the same command. Stopping live transcription before the silence threshold
+interrupts, rather than completes, the command. These boundaries do not execute
+commands or wait for the background transcription to finish.
+The live transcript panel groups transcription chunks by command and updates
+as they finish, including after a command has ended. The list resets when a
+new live transcription session starts.
+
+The browser, email, music, and code panels, typed commands, and quick actions
+are visual placeholders and do not perform those functions.
+
+## 🧪 Testing
+
+The project includes a suite of unit tests using GoogleTest for core logic and QTest for GUI components.
+
+To run the tests:
+```bash
+cmake --preset default-debug
+cmake --build --preset debug
+./build/debug/unit_tests
+QT_QPA_PLATFORM=offscreen ctest --test-dir build/debug --output-on-failure
+```
+
+The real-inference tests are optional. To run them, set `MAGNETO_TEST_WHISPER_MODEL`
+to a Whisper model and `MAGNETO_TEST_SPEECH_WAV` to whisper.cpp's `samples/jfk.wav`.
+
+## 🎯 Roadmap
+
+- [x] Transcribe manual recordings with Whisper and display the result.
+- [x] Add VAD-based live transcription.
+- [ ] Integrate Text-to-Speech (TTS) engine.
+- [ ] Implement full computer control via LLM function calling.
+- [ ] Advanced noise cancellation algorithms.

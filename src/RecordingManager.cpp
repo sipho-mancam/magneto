@@ -47,6 +47,7 @@ void RecordingManager::stopRecording() {
     m_capture->stopCapture();
     m_isRecording = false;
     emit recordingStatusChanged();
+    emit manualRecordingFinished(m_recordedData);
 }
 
 void RecordingManager::setRecording(bool active) {
@@ -83,7 +84,7 @@ bool RecordingManager::playRecorded(const QString& deviceName) {
 
     // Use the recorded data
     // Note: setAudioData takes std::vector<float>
-    m_playback->setAudioData(m_recordedData, 44100, 1);
+    m_playback->setAudioData(m_recordedData, AudioCapture::sampleRate, 1);
     
     if (m_playback->startPlayback(deviceName)) {
         // m_isPlayingRecorded will be set in handlePlaybackStarted

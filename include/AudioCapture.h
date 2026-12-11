@@ -13,6 +13,7 @@ class AudioDeviceManager;
 class AudioCapture : public QObject {
     Q_OBJECT
 public:
+    static constexpr unsigned int sampleRate = 44100;
     explicit AudioCapture(AudioDeviceManager* deviceManager, QObject* parent = nullptr);
     ~AudioCapture() override;
 

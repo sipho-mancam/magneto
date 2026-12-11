@@ -11,10 +11,12 @@ void VADManager::reset() {
     m_currentState = State::SILENCE;
     m_consecutiveSpeechFrames = 0;
     m_consecutiveSilenceFrames = 0;
+    m_hasSpeechActivity = false;
 }
 
 bool VADManager::process(const float* samples, size_t count) {
     if (count == 0 || samples == nullptr) {
+        m_hasSpeechActivity = false;
         return false;
     }
 
@@ -40,12 +42,12 @@ bool VADManager::process(const float* samples, size_t count) {
     // Pure silence has very low energy.
     // High frequency noise has very high ZCR.
     // Low frequency hum has very low ZCR.
-    bool isLocalSpeech = (rms > m_config.energyThreshold) && 
-                         (zcr > m_config.zcrThresholdLow && zcr < m_config.zcrThresholdHigh);
+    m_hasSpeechActivity = (rms > m_config.energyThreshold) &&
+                          (zcr > m_config.zcrThresholdLow && zcr < m_config.zcrThresholdHigh);
 
     // 3. State Machine with Hysteresis
     if (m_currentState == State::SILENCE) {
-        if (isLocalSpeech) {
+        if (m_hasSpeechActivity) {
             m_consecutiveSpeechFrames++;
             if (m_consecutiveSpeechFrames >= m_config.minSpeechFrames) {
                 m_currentState = State::SPEECH;
@@ -55,7 +57,7 @@ bool VADManager::process(const float* samples, size_t count) {
             m_consecutiveSpeechFrames = 0;
         }
     } else if (m_currentState == State::SPEECH) {
-        if (!isLocalSpeech) {
+        if (!m_hasSpeechActivity) {
             m_consecutiveSilenceFrames++;
             if (m_consecutiveSilenceFrames >= m_config.hangoverFrames) {
                 m_currentState = State::SILENCE;

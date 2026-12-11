@@ -70,6 +70,7 @@ TEST_F(VADManagerTest, HangoverWorks) {
     for (int i = 0; i < config.minSpeechFrames; ++i) {
         vad.process(speech.data(), speech.size());
     }
+
     ASSERT_TRUE(vad.isSpeech());
 
     // Start silence
@@ -82,6 +83,19 @@ TEST_F(VADManagerTest, HangoverWorks) {
     vad.process(silence.data(), silence.size());
     EXPECT_FALSE(vad.isSpeech());
     EXPECT_EQ(vad.getState(), magneto::VADManager::State::SILENCE);
+}
+
+TEST_F(VADManagerTest, ExposesActivityDuringSpeechHangover) {
+    magneto::VADManager vad(config);
+    auto voice = generateSineWave(config.frameSize, 1000.0f, 0.1f);
+    auto silence = generateSilence(config.frameSize);
+    for (int i = 0; i < config.minSpeechFrames; ++i)
+        vad.process(voice.data(), voice.size());
+    ASSERT_TRUE(vad.hasSpeechActivity());
+    EXPECT_TRUE(vad.process(silence.data(), silence.size()));
+    EXPECT_FALSE(vad.hasSpeechActivity());
+    vad.reset();
+    EXPECT_FALSE(vad.hasSpeechActivity());
 }
 
 TEST_F(VADManagerTest, VoiceModelDetectionAtIntervals) {

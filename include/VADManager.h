@@ -51,6 +51,8 @@ public:
      */
     bool isSpeech() const { return m_currentState == State::SPEECH; }
 
+    bool hasSpeechActivity() const { return m_hasSpeechActivity; }
+
     /**
      * @brief Resets the VAD state.
      */
@@ -62,6 +64,7 @@ private:
     
     int m_consecutiveSpeechFrames = 0;
     int m_consecutiveSilenceFrames = 0;
+    bool m_hasSpeechActivity = false;
     
     // For ZCR and RMS calculation, we might want to keep a small history if frames don't align
     // But for simplicity, we process the provided chunk.

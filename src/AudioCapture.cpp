@@ -54,7 +54,7 @@ bool AudioCapture::startCapture(const QString& deviceName) {
     ma_device_config config = ma_device_config_init(ma_device_type_capture);
     config.capture.format   = ma_format_f32;
     config.capture.channels = 1; // Mono for now
-    config.sampleRate        = 44100; 
+    config.sampleRate        = sampleRate;
     config.dataCallback      = AudioCapture::onCaptureCallback;
     config.pUserData         = this;
     config.capture.pDeviceID = &selectedId;

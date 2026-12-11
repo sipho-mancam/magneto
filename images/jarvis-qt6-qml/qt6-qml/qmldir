@@ -1,0 +1,10 @@
+module JarvisUI
+singleton JarvisTheme 1.0 JarvisTheme.qml
+HudPanel 1.0 components/HudPanel.qml
+JarvisOrb 1.0 components/JarvisOrb.qml
+AudioWaveform 1.0 components/AudioWaveform.qml
+TranscriptPanel 1.0 components/TranscriptPanel.qml
+BrowserNewsModule 1.0 components/BrowserNewsModule.qml
+EmailModule 1.0 components/EmailModule.qml
+MusicModule 1.0 components/MusicModule.qml
+CodeModule 1.0 components/CodeModule.qml

@@ -20,6 +20,13 @@ find_package(Eigen3 REQUIRED)
 # Find miniaudio
 find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h")
 
+# Find an installed whisper.cpp or a separately built source checkout.
+set(WHISPER_ROOT "${CMAKE_SOURCE_DIR}/../whisper.cpp" CACHE PATH "whisper.cpp installation or source root")
+set(WHISPER_MODEL_PATH "${WHISPER_ROOT}/models/ggml-medium.en.bin" CACHE FILEPATH "Default Whisper model")
+find_path(WHISPER_INCLUDE_DIRS NAMES whisper.h HINTS "${WHISPER_ROOT}/include" REQUIRED)
+find_path(GGML_INCLUDE_DIR NAMES ggml.h HINTS "${WHISPER_ROOT}/include" "${WHISPER_ROOT}/ggml/include" REQUIRED)
+find_library(WHISPER_LIB NAMES whisper HINTS "${WHISPER_ROOT}/lib" "${WHISPER_ROOT}/build/bin" REQUIRED)
+
 # Add main executable
 add_executable(Magneto 
     main.cpp 
@@ -31,6 +38,11 @@ add_executable(Magneto
     include/SignalUtils.h
     include/OllamaClient.h
     include/MagnetoEngine.h
+    include/SttEngine.hpp
+    include/SttWorker.hpp
+    include/SpeechSegmenter.h
+    include/LiveTranscription.h
+    include/CommandListModel.h
     src/AudioDeviceManager.cpp 
     src/AudioCapture.cpp
     src/Playback.cpp
@@ -39,7 +51,13 @@ add_executable(Magneto
     src/SignalUtils.cpp
     src/OllamaClient.cpp
     src/MagnetoEngine.cpp
+    src/SttEngine.cpp
+    src/SttWorker.cpp
+    src/SpeechSegmenter.cpp
+    src/LiveTranscription.cpp
+    src/CommandListModel.cpp
 )
+target_compile_definitions(Magneto PRIVATE MAGNETO_DEFAULT_WHISPER_MODEL="${WHISPER_MODEL_PATH}")
 
 target_link_libraries(Magneto PRIVATE 
     Qt6::Core 
@@ -48,11 +66,14 @@ target_link_libraries(Magneto PRIVATE
     Qt6::Network
     spdlog::spdlog
     Eigen3::Eigen
+    ${WHISPER_LIB}
 )
 
 target_include_directories(Magneto PRIVATE 
     include 
     ${MINIAUDIO_INCLUDE_DIRS}
+    ${WHISPER_INCLUDE_DIRS}
+    ${GGML_INCLUDE_DIR}
 )
 
 # Add test suite
@@ -77,6 +98,9 @@ if(BUILD_TESTING)
         tests/Playback_test.cpp
         tests/RecordingManager_test.cpp
         tests/VADManager_test.cpp
+        tests/SttWorker_test.cpp
+        tests/SpeechSegmenter_test.cpp
+        tests/CommandListModel_test.cpp
         include/AudioDeviceManager.h
         include/AudioCapture.h
         include/Playback.h
@@ -85,6 +109,11 @@ if(BUILD_TESTING)
         include/SignalUtils.h
         include/OllamaClient.h
         include/MagnetoEngine.h
+        include/SttEngine.hpp
+        include/SttWorker.hpp
+        include/SpeechSegmenter.h
+        include/LiveTranscription.h
+        include/CommandListModel.h
         src/AudioDeviceManager.cpp 
         src/AudioCapture.cpp
         src/Playback.cpp
@@ -93,6 +122,11 @@ if(BUILD_TESTING)
         src/SignalUtils.cpp
         src/OllamaClient.cpp
         src/MagnetoEngine.cpp
+        src/SttEngine.cpp
+        src/SttWorker.cpp
+        src/SpeechSegmenter.cpp
+        src/LiveTranscription.cpp
+        src/CommandListModel.cpp
     )
 
     target_link_libraries(unit_tests PRIVATE
@@ -102,13 +136,42 @@ if(BUILD_TESTING)
         Qt6::Network
         spdlog::spdlog
         Eigen3::Eigen
+        ${WHISPER_LIB}
     )
 
     target_include_directories(unit_tests 
     PRIVATE 
         include
         ${MINIAUDIO_INCLUDE_DIRS}
+        ${WHISPER_INCLUDE_DIRS}
+        ${GGML_INCLUDE_DIR}
     )
 
     gtest_discover_tests(unit_tests)
+
+    add_executable(gui_tests
+        tests/TranscriptionGui_test.cpp
+        include/SttEngine.hpp
+        src/SttEngine.cpp
+        src/SttWorker.cpp
+        include/AudioDeviceManager.h
+        src/AudioDeviceManager.cpp
+        include/SpeechSegmenter.h
+        include/LiveTranscription.h
+        include/CommandListModel.h
+        src/SpeechSegmenter.cpp
+        src/LiveTranscription.cpp
+        src/CommandListModel.cpp
+        include/AudioCapture.h
+        src/AudioCapture.cpp
+        include/Playback.h
+        src/Playback.cpp
+        include/VADManager.h
+        src/VADManager.cpp
+    )
+    target_include_directories(gui_tests PRIVATE include ${MINIAUDIO_INCLUDE_DIRS} ${WHISPER_INCLUDE_DIRS} ${GGML_INCLUDE_DIR})
+    target_link_libraries(gui_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Quick Qt6::Test spdlog::spdlog ${WHISPER_LIB})
+    target_compile_definitions(gui_tests PRIVATE MAGNETO_QML_FILE="${CMAKE_SOURCE_DIR}/qml/main.qml")
+    add_test(NAME transcription_gui COMMAND gui_tests)
+    set_tests_properties(transcription_gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

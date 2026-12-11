@@ -50,3 +50,16 @@ TEST_F(RecordingManagerTest, StopPlaybackIsSafe) {
     m_recordingManager->stopPlayback();
     EXPECT_FALSE(m_recordingManager->isPlayingRecorded());
 }
+
+TEST_F(RecordingManagerTest, ManualStopEmitsCapturedAudioOnce) {
+    std::vector<float> received;
+    int calls = 0;
+    QObject::connect(m_recordingManager, &magneto::RecordingManager::manualRecordingFinished,
+                     [&](const std::vector<float>& audio) { received = audio; ++calls; });
+    m_recordingManager->setRecording(true);
+    emit m_capture->audioCaptured(QList<float>{0.25f, -0.5f});
+    m_recordingManager->stopRecording();
+    m_recordingManager->stopRecording();
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(received, (std::vector<float>{0.25f, -0.5f}));
+}

@@ -64,6 +64,7 @@ signals:
     void playbackStatusChanged();
     void errorOccurred(const QString& error);
     void recordingFinished(const std::vector<float>& data);
+    void manualRecordingFinished(const std::vector<float>& data);
 
 private slots:
     void handleAudioCaptured(const QList<float>& data);
