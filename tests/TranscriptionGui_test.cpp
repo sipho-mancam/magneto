@@ -4,7 +4,9 @@
 #include <QJSValue>
 #include <QQuickWindow>
 #include <QQuickItem>
+#include <QQuickItemGrabResult>
 #include <QSignalSpy>
+#include <QAbstractItemModelTester>
 #include "SttEngine.hpp"
 #include "SpeechSegmenter.h"
 #include "LiveTranscription.h"
@@ -21,6 +23,16 @@ static QQuickItem* visualChild(QQuickItem* parent, const QString& name) {
             return found;
     }
     return nullptr;
+}
+
+static QImage grabItem(QQuickItem* item) {
+    auto result = item->grabToImage();
+    if (!result)
+        return {};
+    QSignalSpy ready(result.data(), &QQuickItemGrabResult::ready);
+    if (!ready.wait(3000))
+        return {};
+    return result->image();
 }
 
 class GuiStub : public QObject {
@@ -90,6 +102,41 @@ signals:
 class TranscriptionGuiTest : public QObject {
     Q_OBJECT
 private slots:
+    void orbAnimatesFaster() {
+        GuiStub stub;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto* orb = visualChild(window->contentItem(), "orb");
+        QVERIFY(orb);
+        auto* orbImage = visualChild(orb, "orbImage");
+        QVERIFY(orbImage);
+        QTRY_VERIFY(orbImage->property("frameCount").toInt() > 1);
+        QSignalSpy frameChanges(orbImage, SIGNAL(currentFrameChanged()));
+        QVERIFY(frameChanges.isValid());
+        const double startPhase = orb->property("phase").toDouble();
+        QTest::qWait(350);
+        double phaseDelta = orb->property("phase").toDouble() - startPhase;
+        if (phaseDelta < 0)
+            phaseDelta += 6.28318530718;
+        QVERIFY(phaseDelta > 0.35);
+        QVERIFY(frameChanges.count() >= 6);
+        const QImage first = grabItem(orb);
+        QVERIFY(!first.isNull());
+        QTest::qWait(300);
+        const QImage moving = grabItem(orb);
+        QVERIFY(!moving.isNull());
+        QVERIFY(first != moving);
+
+        const QByteArray screenshot = qgetenv("MAGNETO_TEST_ORB_SCREENSHOT");
+        if (!screenshot.isEmpty())
+            QVERIFY(first.save(QString::fromLocal8Bit(screenshot)));
+    }
+
     void audioControlsRemainAvailable() {
         GuiStub stub;
         stub.devices = {
@@ -141,7 +188,7 @@ private slots:
         QVERIFY(!capture->property("enabled").toBool());
     }
 
-    void dashboardShowsPlaceholderModules() {
+    void dashboardResizesAndShowsDemoModules() {
         GuiStub stub;
         QQmlApplicationEngine engine;
         for (const char* name : {"deviceManager", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
@@ -158,14 +205,25 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
         QCOMPARE(modules->property("activeModule").toInt(), 2);
-        QObject* heading = window->findChild<QObject*>("moduleHeading");
-        QVERIFY(heading);
-        QCOMPARE(heading->property("text").toString(), QString("FOCUS PLAYLIST"));
+        auto* title = window->findChild<QObject*>("musicTrackTitle");
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), QString("Demo track one"));
 
-        window->resize(980, 650);
         auto* quickActions = visualChild(window->contentItem(), "quickActionsLabel");
-        QVERIFY(quickActions);
-        QTRY_VERIFY(quickActions->mapToScene(QPointF(0, quickActions->height())).y() <= window->height());
+        auto* transcript = visualChild(window->contentItem(), "transcriptPanel");
+        auto* modulePanel = visualChild(window->contentItem(), "modulePanel");
+        auto* liveButton = visualChild(window->contentItem(), "liveButton");
+        QVERIFY(quickActions && transcript && modulePanel && liveButton);
+        for (const QSize size : {QSize(600, 360), QSize(980, 650), QSize(1360, 780), QSize(1920, 1080), QSize(900, 1000)}) {
+            window->resize(size);
+            QCoreApplication::processEvents();
+            for (auto* item : {quickActions, transcript, modulePanel, liveButton}) {
+                const QRectF bounds = item->mapRectToScene(item->boundingRect());
+                QVERIFY2(bounds.left() >= -1 && bounds.top() >= -1 &&
+                         bounds.right() <= window->width() + 1 && bounds.bottom() <= window->height() + 1,
+                         qPrintable(item->objectName() + " outside window at " + QString::number(size.width()) + "x" + QString::number(size.height())));
+            }
+        }
         window->resize(1360, 780);
 
         const QByteArray screenshot = qgetenv("MAGNETO_TEST_SCREENSHOT");
@@ -179,6 +237,107 @@ private slots:
             QVERIFY(!image.isNull());
             QVERIFY(image.save(QString::fromLocal8Bit(screenshot)));
         }
+    }
+
+    void demoModulesSupportLocalInteractions() {
+        GuiStub stub;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto click = [window](const char* name) {
+            auto* item = visualChild(window->contentItem(), name);
+            if (!item || !item->isVisible())
+                return false;
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+            return true;
+        };
+        QVERIFY(click("newsCategoryAI"));
+        auto* news = window->findChild<QObject*>("newsList");
+        QVERIFY(news);
+        QTRY_COMPARE(news->property("count").toInt(), 2);
+        QTRY_VERIFY(visualChild(window->contentItem(), "newsArticle0"));
+        QVERIFY(click("newsArticle0"));
+        auto* newsTitle = window->findChild<QObject*>("newsDetailTitle");
+        QVERIFY(newsTitle);
+        QVERIFY(!newsTitle->property("text").toString().isEmpty());
+        QVERIFY(click("newsBack"));
+        QVERIFY(news->property("visible").toBool());
+
+        QVERIFY(click("moduleTab1"));
+        QTest::qWait(100);
+        if (const QByteArray path = qgetenv("MAGNETO_TEST_MAIL_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(QString::fromLocal8Bit(path)));
+        }
+        auto* mailRead = window->findChild<QObject*>("mailRead");
+        auto* mailFlag = window->findChild<QObject*>("mailFlag");
+        QVERIFY(mailRead && mailFlag);
+        QCOMPARE(mailRead->property("text").toString(), QString("MARK READ"));
+        QVERIFY(click("mailRead"));
+        QCOMPARE(mailRead->property("text").toString(), QString("MARK UNREAD"));
+        QCOMPARE(mailFlag->property("text").toString(), QString("UNFLAG"));
+        QVERIFY(click("mailFlag"));
+        QCOMPARE(mailFlag->property("text").toString(), QString("FLAG"));
+        QVERIFY(click("mailArchive"));
+        QCOMPARE(window->findChild<QObject*>("mailSubject")->property("text").toString(), QString("Select a demo message"));
+        QVERIFY(click("mailMessage1"));
+        QVERIFY(window->findChild<QObject*>("mailSubject")->property("text").toString().contains("review"));
+        auto* services = window->findChild<QObject*>("demoServices");
+        auto* draft = window->findChild<QObject*>("mailDraft");
+        QVERIFY(services && draft);
+        QVERIFY(click("mailDraft"));
+        QTest::keyClick(window, Qt::Key_A);
+        QCOMPARE(services->property("draft").toString(), QString("a"));
+        QVERIFY(click("mailMessage2"));
+        QCOMPARE(draft->property("text").toString(), QString());
+
+        QVERIFY(click("moduleTab2"));
+        if (const QByteArray path = qgetenv("MAGNETO_TEST_MUSIC_SCREENSHOT"); !path.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(QString::fromLocal8Bit(path)));
+        }
+        auto* title = window->findChild<QObject*>("musicTrackTitle");
+        auto* play = window->findChild<QObject*>("musicPlay");
+        QVERIFY(title && play && services);
+        QVERIFY(click("musicNext"));
+        QCOMPARE(title->property("text").toString(), QString("Demo track two"));
+        QVERIFY(click("musicSeek"));
+        QVERIFY(services->property("position").toDouble() > 0);
+        QVERIFY(click("musicVolume"));
+        QVERIFY(services->property("volume").toDouble() < 0.65);
+        QVERIFY(click("musicPlay"));
+        QCOMPARE(play->property("text").toString(), QString("PAUSE"));
+        QVERIFY(click("moduleTab0"));
+        QVERIFY(click("moduleTab2"));
+        QCOMPARE(title->property("text").toString(), QString("Demo track two"));
+        QVERIFY(click("musicPlay"));
+        QCOMPARE(play->property("text").toString(), QString("PLAY"));
+    }
+
+    void waveformAmplifiesDisplayOnly() {
+        GuiStub stub;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QObject* root = engine.rootObjects().first();
+        QObject* waveform = root->findChild<QObject*>("waveform");
+        QVERIFY(waveform);
+        for (const auto& [input, expected] : {std::pair{0.0, 0.0}, std::pair{-0.1, 0.4}, std::pair{0.5, 1.0}}) {
+            QVariant output;
+            QVERIFY(QMetaObject::invokeMethod(waveform, "displayAmplitude", Q_RETURN_ARG(QVariant, output), Q_ARG(QVariant, QVariant(input))));
+            QCOMPARE(output.toDouble(), expected);
+        }
+        emit stub.audioCaptured(QList<float>{0.125f, -0.25f});
+        const QJSValue samples = root->property("waveformData").value<QJSValue>();
+        QCOMPARE(samples.property(0).toNumber(), 0.125);
+        QCOMPARE(samples.property(1).toNumber(), -0.25);
     }
 
     void displaysTranscriptionAndErrors() {
@@ -284,6 +443,40 @@ private slots:
         QTRY_VERIFY(visualChild(listItem, "commandText1"));
         QTRY_COMPARE(visualChild(listItem, "commandText0")->property("text").toString(), QString("First command"));
         QTRY_COMPARE(visualChild(listItem, "commandText1")->property("text").toString(), QString("Second command"));
+        commands.setResponsePending(first);
+        commands.setResponse(first, "<b>First reply</b>");
+        commands.setResponseError(second, "Connection refused");
+        QTRY_VERIFY(visualChild(listItem, "responseText0"));
+        QTRY_VERIFY(visualChild(listItem, "responseText1"));
+        QTRY_COMPARE(visualChild(listItem, "responseText0")->property("text").toString(), QString("<b>First reply</b>"));
+        QTRY_COMPARE(visualChild(listItem, "responseText1")->property("text").toString(), QString("Connection refused"));
+    }
+
+    void hidesNoiseOnlyCommandsFromList() {
+        GuiStub stub;
+        magneto::CommandListModel commands;
+        QAbstractItemModelTester modelTester(&commands, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        stub.commandModel = &commands;
+        QQmlApplicationEngine engine;
+        for (const char* name : {"deviceManager", "audioCapture", "playback", "recordingManager", "sttEngine", "liveTranscription"})
+            engine.rootContext()->setContextProperty(name, &stub);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(MAGNETO_QML_FILE)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* list = engine.rootObjects().first()->findChild<QQuickItem*>("commandList");
+        QVERIFY(list);
+        const int noise = commands.startCommand();
+        commands.segmentQueued(noise);
+        commands.endCommand(noise, false);
+        const int speech = commands.startCommand();
+        commands.segmentQueued(speech);
+        commands.endCommand(speech, false);
+        QPersistentModelIndex remaining(commands.index(1, 0));
+        commands.segmentReady(noise, "[BLANK_AUDIO] (foot prints)");
+        commands.segmentReady(speech, "(noise) Open settings");
+        QCOMPARE(remaining.row(), 0);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(visualChild(list, "commandText0"));
+        QTRY_COMPARE(visualChild(list, "commandText0")->property("text").toString(), QString("Open settings"));
     }
 
     void invalidDeviceDoesNotStartListening() {

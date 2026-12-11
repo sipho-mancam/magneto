@@ -9,14 +9,15 @@ ApplicationWindow {
     id: window
     width: 1360
     height: 780
-    minimumWidth: 980
-    minimumHeight: 650
+    minimumWidth: 600
+    minimumHeight: 360
     visible: true
     title: "Magneto AI Studio"
     color: Theme.background
 
     property var waveformData: []
     property string currentClock: Qt.formatTime(new Date(), "hh:mm:ss")
+    readonly property real uiScale: Math.min(width / 1360, height / 780)
 
     Timer {
         interval: 1000
@@ -45,6 +46,14 @@ ApplicationWindow {
         captureDeviceCombo.currentIndex = captureIndex >= 0 ? captureIndex : (captureModel.count ? 0 : -1)
         playbackDeviceCombo.currentIndex = playbackIndex >= 0 ? playbackIndex : (playbackModel.count ? 0 : -1)
     }
+
+    Item {
+        id: viewport
+        objectName: "dashboardViewport"
+        width: window.width / window.uiScale
+        height: window.height / window.uiScale
+        scale: window.uiScale
+        transformOrigin: Item.TopLeft
 
     Canvas {
         anchors.fill: parent
@@ -111,7 +120,8 @@ ApplicationWindow {
             spacing: 20
 
             TranscriptPanel {
-                Layout.preferredWidth: Math.min(320, window.width * 0.18)
+                objectName: "transcriptPanel"
+                Layout.preferredWidth: Math.min(320, viewport.width * 0.18)
                 Layout.minimumWidth: 220
                 Layout.fillHeight: true
                 commandModel: liveTranscription.commandModel
@@ -129,12 +139,11 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.minimumHeight: 170
                     Layout.maximumHeight: Math.min(450, parent.width)
-                    Layout.preferredHeight: Math.min(450, window.height * 0.48)
+                    Layout.preferredHeight: Math.min(450, viewport.height * 0.48)
                     Layout.preferredWidth: height
                     listening: liveTranscription.listening
                 }
                 Text {
-                    objectName: "quickActionsLabel"
                     Layout.alignment: Qt.AlignHCenter
                     text: liveTranscription.listening ? "LS-01  /  LISTENING" : sttEngine.processing ? "PR-02  /  TRANSCRIBING" : "SB-00  /  STANDBY"
                     color: Theme.cyan
@@ -295,6 +304,7 @@ ApplicationWindow {
                     }
                 }
                 Text {
+                    objectName: "quickActionsLabel"
                     Layout.alignment: Qt.AlignHCenter
                     text: "QUICK ACTIONS / NOT AVAILABLE"
                     color: Theme.muted
@@ -306,11 +316,12 @@ ApplicationWindow {
 
             ModulePanel {
                 objectName: "modulePanel"
-                Layout.preferredWidth: Math.min(560, window.width * 0.30)
+                Layout.preferredWidth: Math.min(560, viewport.width * 0.30)
                 Layout.minimumWidth: 350
                 Layout.fillHeight: true
             }
         }
+    }
     }
 
     Dialog {
@@ -320,7 +331,8 @@ ApplicationWindow {
         anchors.centerIn: parent
         modal: true
         standardButtons: Dialog.Close
-        width: Math.min(window.width - 40, 480)
+        width: Math.min(window.width / window.uiScale - 40, 480)
+        scale: window.uiScale
         palette.window: Theme.input
         palette.windowText: Theme.text
         palette.base: Theme.input
@@ -390,9 +402,10 @@ ApplicationWindow {
         target: liveTranscription
         function onErrorOccurred(error) { statusText.text = "Live transcription error: " + error }
         function onListeningChanged() {
-            if (liveTranscription.listening)
+            if (liveTranscription.listening) {
+                window.waveformData = []
                 statusText.text = "Status: Listening..."
-            else if (sttEngine.error)
+            } else if (sttEngine.error)
                 statusText.text = "Transcription error: " + sttEngine.error
             else
                 statusText.text = sttEngine.processing ? "Status: Finishing transcription..." : "Status: Ready"
@@ -422,6 +435,8 @@ ApplicationWindow {
             statusText.text = "Error: " + error
         }
         function onRecordingStatusChanged() {
+            if (recordingManager.isRecording)
+                window.waveformData = []
             statusText.text = recordingManager.isRecording ? "Status: Recording..." : "Status: Ready"
         }
         function onPlaybackStatusChanged() {

@@ -55,3 +55,67 @@ TEST(CommandListModelTest, PreservesErrorsAndInterruptedCommands) {
     model.clear();
     EXPECT_EQ(model.rowCount(), 0);
 }
+
+TEST(CommandListModelTest, FiltersAnnotationsAcrossSegmentsAndKeepsSpokenText) {
+    magneto::CommandListModel model;
+    const int command = model.startCommand();
+    model.segmentQueued(command);
+    model.segmentQueued(command);
+    model.segmentReady(command, "Open (background");
+    EXPECT_EQ(text(model, 0), "Open");
+    model.endCommand(command, false);
+    model.segmentReady(command, "noise [footsteps]) settings [BLANK_AUDIO].");
+    EXPECT_EQ(model.rowCount(), 1);
+    EXPECT_EQ(text(model, 0), "Open settings.");
+    EXPECT_EQ(status(model, 0), "Complete");
+
+    const int second = model.startCommand();
+    model.segmentQueued(second);
+    model.segmentReady(second, "Turn(music)off");
+    model.endCommand(second, false);
+    EXPECT_EQ(text(model, 1), "Turn off");
+
+    const int third = model.startCommand();
+    model.segmentQueued(third);
+    model.segmentReady(third, "Keep (unfinished");
+    model.endCommand(third, false);
+    EXPECT_EQ(text(model, 2), "Keep (unfinished");
+}
+
+TEST(CommandListModelTest, RemovesNoiseOnlyWithoutBreakingPendingCommandIds) {
+    magneto::CommandListModel model;
+    const int noise = model.startCommand();
+    model.segmentQueued(noise);
+    model.endCommand(noise, false);
+    const int speech = model.startCommand();
+    model.segmentQueued(speech);
+    model.endCommand(speech, false);
+    model.segmentReady(noise, "[BLANK_AUDIO] (foot prints).");
+    ASSERT_EQ(model.rowCount(), 1);
+    EXPECT_EQ(status(model, 0), "Transcribing...");
+    model.segmentReady(speech, "Open the browser");
+    EXPECT_EQ(text(model, 0), "Open the browser");
+
+    const int later = model.startCommand();
+    model.segmentQueued(later);
+    model.segmentReady(later, "(wind)");
+    model.segmentQueued(later);
+    model.segmentRejected(later, "Model failed");
+    model.endCommand(later, false);
+    ASSERT_EQ(model.rowCount(), 2);
+    EXPECT_TRUE(status(model, 1).contains("Model failed"));
+}
+
+TEST(CommandListModelTest, FailsPendingCommandsAfterEarlierNoiseWasRemoved) {
+    magneto::CommandListModel model;
+    const int noise = model.startCommand();
+    model.segmentQueued(noise);
+    model.segmentReady(noise, "(noise)");
+    model.endCommand(noise, false);
+    const int pending = model.startCommand();
+    model.segmentQueued(pending);
+    model.endCommand(pending, false);
+    model.failPending("Model failed");
+    ASSERT_EQ(model.rowCount(), 1);
+    EXPECT_TRUE(status(model, 0).contains("Model failed"));
+}

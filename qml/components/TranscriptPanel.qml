@@ -58,6 +58,8 @@ HudPanel {
                 required property int index
                 required property string commandText
                 required property string commandState
+                required property string responseText
+                required property string responseState
                 width: commandList.width
                 spacing: 6
                 Text {
@@ -79,6 +81,27 @@ HudPanel {
                     font.family: Theme.displayFont
                     font.pixelSize: 12
                     lineHeight: 1.35
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    visible: responseState.length > 0
+                    width: parent.width
+                    text: responseState.toUpperCase()
+                    color: Theme.cyan
+                    font.family: Theme.monoFont
+                    font.pixelSize: 9
+                    font.letterSpacing: 1
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    objectName: "responseText" + index
+                    visible: responseText.length > 0
+                    width: parent.width
+                    text: responseText
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    font.family: Theme.displayFont
+                    font.pixelSize: 12
                     wrapMode: Text.WordWrap
                 }
             }

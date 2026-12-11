@@ -26,6 +26,7 @@ public:
     bool listening() const { return m_listening; }
     bool commandActive() const { return m_commandActive; }
     QAbstractItemModel* commandModel() { return &m_commands; }
+    CommandListModel* commandListModel() { return &m_commands; }
     Q_INVOKABLE bool start(const QString& device);
     Q_INVOKABLE void stop();
 

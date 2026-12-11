@@ -3,14 +3,16 @@ import ".."
 
 Item {
     id: root
+    objectName: "orb"
     property bool listening: false
+    property color orbColor: Theme.cyan
     property real phase: 0
     implicitWidth: 450
     implicitHeight: 450
 
     NumberAnimation on phase {
         from: 0; to: 6.28318530718
-        duration: 16000
+        duration: 4000
         loops: Animation.Infinite
     }
     onPhaseChanged: rings.requestPaint()
@@ -50,6 +52,7 @@ Item {
 
     AnimatedImage {
         id: orbImage
+        objectName: "orbImage"
         anchors.centerIn: parent
         width: Math.min(parent.width, parent.height) * 0.77
         height: width
@@ -57,6 +60,7 @@ Item {
         fillMode: Image.PreserveAspectCrop
         cache: false
         playing: true
+        speed: 4.0
         smooth: true
     }
 

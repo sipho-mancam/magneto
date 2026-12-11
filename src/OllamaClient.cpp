@@ -116,7 +116,9 @@ void OllamaClient::sendRequest(const std::string& endpoint,
         QByteArray data = reply->readAll();
         if (data.isEmpty()) return;
 
-        if (state->stream && state->onStream) {
+        if (!state->stream) {
+            state->buffer.append(data.toStdString());
+        } else if (state->onStream) {
             state->buffer.append(data.toStdString());
             
             size_t pos;
@@ -159,7 +161,8 @@ void OllamaClient::sendRequest(const std::string& endpoint,
             } else {
                 // Non-streaming mode
                 try {
-                    auto j = JSON::parse(reply->readAll().toStdString());
+                    state->buffer.append(reply->readAll().toStdString());
+                    auto j = JSON::parse(state->buffer);
                     if (state->onComplete) {
                         state->onComplete(j);
                     }

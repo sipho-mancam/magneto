@@ -6,12 +6,12 @@ Magneto is an AI-powered studio designed for seamless, hands-free computer inter
 
 - **Audio Recording and Transcription**: Transcribe selected microphone audio locally with whisper.cpp, either live or after manual recording.
 - **Intelligent Voice Activity Detection (VAD)**: Uses RMS and Zero Crossing Rate (ZCR) to distinguish between speech and ambient noise, ensuring precise recording.
-- **LLM Integration**: Fully supports the Ollama API for powerful, local, and private language model processing (e.g., Gemma 4).
+- **LLM Integration**: Sends completed live voice commands to a local Ollama model and displays its replies.
 - **Advanced Signal Processing**: Utilizes `Eigen3` and FFT for noise reduction (Spectral Subtraction) to improve voice clarity.
 - **Modular Architecture**: Built with C++20 and Qt6, following a highly decoupled design for easy extension (e.g., adding new STT/TTS engines).
 - **Feedback**: A QML-based GUI displays recording, transcription, and playback status.
 
-LLM response handling, computer control, and TTS are not yet integrated with transcription.
+Computer control and TTS are not yet integrated with transcription.
 
 ## 🛠️ Technology Stack
 
@@ -113,9 +113,29 @@ commands or wait for the background transcription to finish.
 The live transcript panel groups transcription chunks by command and updates
 as they finish, including after a command has ended. The list resets when a
 new live transcription session starts.
+In this command list, bracketed and parenthesized Whisper annotations such as
+`[BLANK_AUDIO]` and `(footsteps)` are removed. Completed entries containing no
+recognized speech are omitted; transcription errors remain visible. The central
+transcription still shows the original Whisper output.
 
-The browser, email, music, and code panels, typed commands, and quick actions
-are visual placeholders and do not perform those functions.
+After transcription finishes, completed commands with recognized speech are sent
+individually to Ollama at `http://localhost:11434`; replies or errors appear below
+their commands. Interrupted, failed, and noise-only commands are not sent. Install
+and run Ollama and pull `gemma4`, or set `MAGNETO_OLLAMA_MODEL` to another
+installed model. Manual recordings are transcribed but are not sent to Ollama.
+Starting a new live session clears the transcript and ignores replies from the
+previous session. Model responses are displayed as text, not executed or spoken.
+
+The browser, email, and music tabs use local demo data and in-memory demo
+providers. News filters and article summaries, email read/flag/archive controls,
+and simulated playlist controls are interactive, but no real provider is
+connected: no emails are sent and music controls do not play audio. Demo changes
+are discarded when the application closes. The code panel, typed commands, and
+quick actions remain unavailable. Resizing scales the dashboard, and the
+waveform is visually amplified without changing the recorded or transcribed audio.
+The module panel exposes separate news, mail, and music provider properties for
+replacing the demo service when real providers are implemented.
+The dashboard orb uses an animated GIF with QML-drawn telemetry rings.
 
 ## 🧪 Testing
 
