@@ -1,7 +1,6 @@
 #pragma once
 
-#include "ChatterboxClient.h"
-#include "AudioChunkWriter.h"
+#include "SpeechSynthesizer.h"
 #include "StreamPlayer.h"
 #include <QObject>
 #include <QQueue>
@@ -26,13 +25,15 @@ class SpeechOutput : public QObject {
 public:
     SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Playback* playback,
                  RecordingManager* recording, QObject* parent = nullptr);
+    SpeechOutput(SpeechSynthesizer* client, AudioDeviceManager* devices, Playback* playback,
+                 RecordingManager* recording, QObject* parent = nullptr);
     bool active() const { return !m_responses.empty() || m_requestActive || m_playerSession; }
     QString deviceName() const { return m_deviceName; }
     QString serviceStatus() const;
-    QString serviceDetail() const { return m_client.serviceDetail(); }
+    QString serviceDetail() const { return m_client->serviceDetail(); }
     QString outputError() const { return m_outputError; }
     QString currentText() const { return m_currentText; }
-    void startHealthMonitoring() { m_client.startHealthMonitoring(); }
+    void startHealthMonitoring() { m_client->startHealthMonitoring(); }
     void setDeviceName(const QString& name);
     void beginResponse(int command);
     void appendResponse(int command, const QString& text);
@@ -77,9 +78,8 @@ private:
     void reportError(const QString& error);
     void fail(const QString& error);
 
-    ChatterboxClient m_client;
+    SpeechSynthesizer* m_client;
     StreamPlayer m_player;
-    AudioChunkWriter m_chunkWriter;
     AudioDeviceManager* m_devices;
     Playback* m_playback;
     RecordingManager* m_recording;

@@ -202,9 +202,9 @@ ApplicationWindow {
                     objectName: "speechAvailability"
                     Layout.alignment: Qt.AlignHCenter
                     text: speechOutput.serviceStatus !== "ready"
-                          ? "SPEECH SERVICE: " + speechOutput.serviceStatus.toUpperCase()
+                          ? "SPEECH MODEL: " + speechOutput.serviceStatus.toUpperCase()
                           : playbackDeviceCombo.currentText.length === 0 ? "SPEECH OUTPUT: NO PLAYBACK DEVICE"
-                          : speechOutput.outputError ? "SPEECH OUTPUT: LAST ERROR" : "SPEECH SERVICE: READY"
+                          : speechOutput.outputError ? "SPEECH OUTPUT: LAST ERROR" : "SPEECH MODEL: READY"
                     color: speechOutput.serviceStatus === "ready" && playbackDeviceCombo.currentText.length > 0
                            && !speechOutput.outputError
                            ? Theme.secondary : Theme.amber

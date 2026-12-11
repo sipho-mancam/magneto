@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QByteArray>
-#include <QObject>
+#include "SpeechSynthesizer.h"
 #include <QString>
 #include <QTimer>
 #include <QUrl>
@@ -11,26 +10,17 @@ class QNetworkReply;
 
 namespace magneto {
 
-class ChatterboxClient : public QObject {
+class ChatterboxClient : public SpeechSynthesizer {
     Q_OBJECT
 public:
-    enum class ServiceStatus { Checking, Ready, Loading, Unavailable };
-
     explicit ChatterboxClient(const QUrl& baseUrl, QObject* parent = nullptr);
-    void speak(const QString& text);
-    void cancel();
-    void setPaused(bool paused);
-    void startHealthMonitoring();
+    void speak(const QString& text) override;
+    void cancel() override;
+    void setPaused(bool paused) override;
+    void startHealthMonitoring() override;
     void checkHealth();
-    ServiceStatus serviceStatus() const { return m_serviceStatus; }
-    QString serviceDetail() const { return m_serviceDetail; }
-
-signals:
-    void audioFormat(int sampleRate, int channels);
-    void audioReceived(const QByteArray& pcm);
-    void completed();
-    void errorOccurred(const QString& error);
-    void serviceStatusChanged();
+    ServiceStatus serviceStatus() const override { return m_serviceStatus; }
+    QString serviceDetail() const override { return m_serviceDetail; }
 
 private:
     void readAvailable();

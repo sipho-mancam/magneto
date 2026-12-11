@@ -88,7 +88,7 @@ bool StreamPlayer::append(const QByteArray& pcm) {
 
 bool StreamPlayer::endSegment() {
     if (!m_deviceInitialized || m_totalBytes % static_cast<quint64>(m_bytesPerFrame) != 0) {
-        emit errorOccurred("Chatterbox returned an incomplete audio frame.");
+        emit errorOccurred("Speech synthesis returned an incomplete audio frame.");
         return false;
     }
     return true;
@@ -96,7 +96,7 @@ bool StreamPlayer::endSegment() {
 
 bool StreamPlayer::finishInput() {
     if (!m_deviceInitialized || (m_pending.size() - m_pendingOffset) % m_bytesPerFrame != 0) {
-        emit errorOccurred("Chatterbox returned an incomplete audio frame.");
+        emit errorOccurred("Speech synthesis returned an incomplete audio frame.");
         return false;
     }
     m_inputFinished = true;

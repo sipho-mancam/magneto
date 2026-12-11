@@ -11,6 +11,7 @@
 #include "LiveTranscription.h"
 #include "CommandResponder.h"
 #include "SpeechOutput.h"
+#include "LocalTtsClient.h"
 #include "SystemMonitor.h"
 
 int main(int argc, char *argv[])
@@ -29,8 +30,8 @@ int main(int argc, char *argv[])
     magneto::LiveTranscription liveTranscription(&audioCapture, &playback, &sttEngine);
     magneto::CommandResponder responder(liveTranscription.commandListModel(), &ollamaClient,
         qEnvironmentVariable("MAGNETO_OLLAMA_MODEL", "gemma4:26b"));
-    magneto::SpeechOutput speechOutput(QUrl(qEnvironmentVariable("MAGNETO_CHATTERBOX_URL",
-                                         "http://localhost:4123")),
+    magneto::SpeechOutput speechOutput(new magneto::LocalTtsClient(
+                                         qEnvironmentVariable("MAGNETO_TTS_MODEL", MAGNETO_DEFAULT_TTS_MODEL)),
                                         &deviceManager, &playback, &recordingManager);
     speechOutput.startHealthMonitoring();
     QObject::connect(&responder, &magneto::CommandResponder::responseStarted,

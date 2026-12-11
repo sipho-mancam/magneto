@@ -21,7 +21,7 @@ bool validBaseUrl(const QUrl& url) {
 }
 
 ChatterboxClient::ChatterboxClient(const QUrl& baseUrl, QObject* parent)
-    : QObject(parent), m_baseUrl(baseUrl), m_network(new QNetworkAccessManager(this)) {
+    : SpeechSynthesizer(parent), m_baseUrl(baseUrl), m_network(new QNetworkAccessManager(this)) {
     m_healthTimer.setInterval(5000);
     connect(&m_healthTimer, &QTimer::timeout, this, &ChatterboxClient::checkHealth);
 }

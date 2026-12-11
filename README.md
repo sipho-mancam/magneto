@@ -7,12 +7,13 @@ Magneto is an AI-powered studio designed for seamless, hands-free computer inter
 - **Audio Recording and Transcription**: Transcribe selected microphone audio locally with whisper.cpp, either live or after manual recording.
 - **Intelligent Voice Activity Detection (VAD)**: Uses RMS and Zero Crossing Rate (ZCR) to distinguish between speech and ambient noise, ensuring precise recording.
 - **LLM Integration**: Sends completed live voice commands to a local Ollama model and displays its replies.
+- **Local speech output**: Synthesizes replies in-process with audio.cpp and Kokoro.
 - **Advanced Signal Processing**: Utilizes `Eigen3` and FFT for noise reduction (Spectral Subtraction) to improve voice clarity.
 - **Modular Architecture**: Built with C++20 and Qt6, following a highly decoupled design for easy extension (e.g., adding new STT/TTS engines).
 - **Feedback**: A QML-based GUI displays recording, transcription, and playback status.
 - **System monitoring**: Displays live CPU, RAM, and supported GPU utilization.
 
-Computer control and TTS are not yet integrated with transcription.
+Computer control is not yet integrated with transcription.
 
 ## 🛠️ Technology Stack
 
@@ -20,6 +21,7 @@ Computer control and TTS are not yet integrated with transcription.
 - **Framework**: Qt6 (Core, Gui, Quick, Network, Test)
 - **Audio I/O**: `miniaudio`
 - **Speech recognition**: `whisper.cpp` and a compatible GGML model
+- **Speech synthesis**: audio.cpp C API and a Kokoro GGUF model
 - **Linear Algebra & FFT**: `Eigen3`
 - **JSON Handling**: `nlohmann/json`
 - **Logging**: `spdlog`
@@ -50,6 +52,8 @@ Magneto/
 │   └── ...                 # Other implementations
 ├── qml/                    # QML User Interface files
 ├── tests/                  # Unit tests (GoogleTest & QTest)
+├── models/                 # Local model weights (ignored by git)
+├── dependencies/           # Locally installed dependencies
 └── build/                  # Build artifacts (ignored by git)
 ```
 
@@ -62,15 +66,38 @@ Magneto/
 - **CMake** (3.16+)
 - **vcpkg** (for dependency management)
 - **Ollama** running and reachable from the application.
-- A running [Chatterbox TTS API](https://github.com/travisvn/chatterbox-tts-api), with its model loaded.
+- The [audio.cpp](https://github.com/0xShug0/audio.cpp) C API library, a Kokoro model, and eSpeak NG runtime/data.
 - A built [whisper.cpp](https://github.com/ggml-org/whisper.cpp) checkout or installation and a downloaded GGML Whisper model.
 
 By default CMake looks for whisper.cpp in the sibling `../whisper.cpp` directory.
 Set `-DWHISPER_ROOT=/path/to/whisper.cpp` during configuration if it is elsewhere.
-The default model is `${WHISPER_ROOT}/models/ggml-medium.en.bin`; set
+Place the Whisper model at `models/ggml-small.en.bin`; set
 `-DWHISPER_MODEL_PATH=/path/to/model.bin` at configure time or the
 `MAGNETO_WHISPER_MODEL` environment variable at runtime to use another model.
 See the whisper.cpp model download instructions for obtaining a model.
+
+Build audio.cpp's C API with `-DAUDIOCPP_BUILD_C_API=ON` and
+`cmake --build build --target audiocpp`, or use an official audio.cpp C API
+release package. The Ubuntu CPU portable package supports a wider range of
+processors than the non-portable build. Extract the package into
+`dependencies/audio.cpp/` and keep its shared libraries together. This directory
+is ignored by Git and is not removed when the project build directory is cleaned.
+Set `-DAUDIOCPP_ROOT=/path/to/package` to use another installation; CMake looks
+for headers in `include/` and libraries in `libs/`, `lib/`, or `build/bin/`.
+Existing build directories may still have the old audio.cpp paths cached. To
+use the new default, reconfigure with
+`cmake --preset default-debug -U AUDIOCPP_ROOT -U AUDIOCPP_INCLUDE_DIR -U AUDIOCPP_LIB`
+(or use the corresponding preset for that build).
+
+Download the Kokoro Q8 model as described in the
+[audio.cpp Kokoro guide](https://github.com/0xShug0/audio.cpp/blob/main/docs/models/kokoro_tts.md).
+Place the model at `models/kokoro-82m-q8_0.gguf`; set
+`-DTTS_MODEL_PATH=/path/to/kokoro.gguf` when configuring, or
+`MAGNETO_TTS_MODEL` at runtime. On Ubuntu, install `libespeak-ng1` and
+`espeak-ng-data` if the English phonemizer is not already available.
+Model weights are ignored by Git. Existing CMake build directories retain cached
+model paths; reconfigure them with `-DWHISPER_MODEL_PATH=...` and
+`-DTTS_MODEL_PATH=...` if they still point to the old locations.
 
 ### Build Instructions
 
@@ -129,7 +156,7 @@ are not sent. Install and run Ollama with `gemma4:26b`, or set
 `MAGNETO_OLLAMA_MODEL` to another installed model. Manual recordings are
 transcribed but are not sent to Ollama.
 
-Replies are also sent in order to Chatterbox for streaming speech playback on
+Replies are also synthesized in order by audio.cpp for speech playback on
 the playback device selected in Audio Settings. For speech only, bracketed and
 parenthesized annotations, common Markdown formatting, and emoji are removed, and
 paragraph text is retained with line breaks replaced by spaces. Link labels are
@@ -138,34 +165,27 @@ unchanged. An unfinished annotation is omitted from speech. While the model is
 responding, speech is sent at a sentence boundary after at least 30 words, or
 after 300 complete words. The remaining words are sent when the response
 finishes. Words are separated by spaces; groups are not split by character
-count. Chatterbox prepares the next group while the current audio plays,
-and audio chunks are queued in order; network reads pause when the playback
-buffer is full and resume as it drains. Network or synthesis delays can still
-cause pauses. Each received audio chunk is logged and saved asynchronously as a 16-bit PCM WAV
-file in `audio_chunks/` relative to the application's working directory.
-Filenames identify the application session and chunk order. A PCM frame split
-across chunks is saved with the following chunk; an incomplete final frame is
-reported. These files contain spoken responses, are readable only by the file
-owner, are not automatically deleted, and can be removed manually. Network
-reads also pause if the file-writing queue fills. Saving
-failures are reported without stopping playback. If a Chatterbox stream fails,
+count. Kokoro runs in a background thread, using the `af_heart` English voice
+and CPU backend; the next group can be synthesized while the current audio plays.
+Each group is generated before playback, so synthesis delays can cause pauses.
+Audio delivery pauses when the playback buffer fills and resumes as it drains.
+Generated speech audio is not saved to disk. Previously saved files in
+`audio_chunks/` are not automatically deleted. If synthesis fails,
 already buffered complete audio
 frames continue playing; an incomplete frame is discarded and reported.
-Oversized or invalid audio events and playback device errors are also reported.
+Oversized or invalid audio and playback device errors are also reported.
 Failed playback attempts are logged with their error details.
 If the model fails, speech already sent may still play, but unsent text is
-discarded. The server's
-configured text length limit still applies, and oversized requests are reported.
-Chatterbox defaults to
-`http://localhost:4123`; set `MAGNETO_CHATTERBOX_URL` to change it. Start the
-service and wait for its model to load before using speech output. A translucent
+discarded. A translucent
 panel over the orb shows the current speech request and slowly scrolls longer
 text; its scroll is not synchronized to individual spoken words. The orb is
-orange while responses or speech are streaming. The speech service indicator
-shows whether Chatterbox is checking, loading, ready, or unavailable; it also
+orange while responses or speech are streaming. The speech model indicator
+shows whether the local model is checking, loading, ready, or unavailable; it also
 warns when no playback device is selected and displays the latest output error
-until playback starts successfully. Availability is rechecked every five
-seconds, and speech errors appear in the status area. Microphone transcription
+until playback starts successfully. A missing or invalid model is reported in
+the status area; restart after correcting the model path or files. Cancelling a
+response discards its pending audio, but an inference already in progress must
+finish before the worker can process another request or exit. Microphone transcription
 is suppressed during playback and for 750 ms afterward to reduce feedback; a
 command in progress is interrupted.
 Starting a new live session clears the transcript, ignores old replies, and

@@ -4,3 +4,6 @@ depencies/*
 sounds/*
 images/*
 /audio_chunks/
+/models/
+/dependencies/audio.cpp/
+/dependencies/audio.cpp-nonportable/

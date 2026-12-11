@@ -344,17 +344,17 @@ private slots:
         QObject* status = root->findChild<QObject*>("speechAvailability");
         QObject* detail = root->findChild<QObject*>("speechAvailabilityDetail");
         QVERIFY(status && detail);
-        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: CHECKING"));
+        QCOMPARE(status->property("text").toString(), QString("SPEECH MODEL: CHECKING"));
         stub.serviceStatus = "loading";
         stub.serviceDetail = "Loading model";
         emit stub.serviceStatusChanged();
-        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: LOADING"));
+        QCOMPARE(status->property("text").toString(), QString("SPEECH MODEL: LOADING"));
         QCOMPARE(detail->property("text").toString(), QString("Loading model"));
         QVERIFY(detail->property("visible").toBool());
         stub.serviceStatus = "unavailable";
         stub.serviceDetail = "Model failed";
         emit stub.serviceStatusChanged();
-        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: UNAVAILABLE"));
+        QCOMPARE(status->property("text").toString(), QString("SPEECH MODEL: UNAVAILABLE"));
         QCOMPARE(detail->property("text").toString(), QString("Model failed"));
         auto* window = qobject_cast<QQuickWindow*>(root);
         auto* statusItem = qobject_cast<QQuickItem*>(status);
@@ -371,9 +371,9 @@ private slots:
         QVERIFY(detailItem->mapRectToScene(detailItem->boundingRect()).bottom()
                 <= transcription->mapRectToScene(transcription->boundingRect()).top());
         stub.serviceStatus = "ready";
-        stub.serviceDetail = "Chatterbox model is ready.";
+        stub.serviceDetail = "Local speech model is ready.";
         emit stub.serviceStatusChanged();
-        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: READY"));
+        QCOMPARE(status->property("text").toString(), QString("SPEECH MODEL: READY"));
         QVERIFY(!detail->property("visible").toBool());
         stub.outputError = "Playback device failed";
         emit stub.outputErrorChanged();
@@ -381,7 +381,7 @@ private slots:
         QCOMPARE(detail->property("text").toString(), QString("Playback device failed"));
         stub.outputError.clear();
         emit stub.outputErrorChanged();
-        QCOMPARE(status->property("text").toString(), QString("SPEECH SERVICE: READY"));
+        QCOMPARE(status->property("text").toString(), QString("SPEECH MODEL: READY"));
         stub.devices.clear();
         emit stub.devicesChanged();
         QCOMPARE(status->property("text").toString(), QString("SPEECH OUTPUT: NO PLAYBACK DEVICE"));

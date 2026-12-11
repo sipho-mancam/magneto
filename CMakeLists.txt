@@ -22,10 +22,16 @@ find_path(MINIAUDIO_INCLUDE_DIRS "miniaudio.h")
 
 # Find an installed whisper.cpp or a separately built source checkout.
 set(WHISPER_ROOT "${CMAKE_SOURCE_DIR}/../whisper.cpp" CACHE PATH "whisper.cpp installation or source root")
-set(WHISPER_MODEL_PATH "${WHISPER_ROOT}/models/ggml-small.en.bin" CACHE FILEPATH "Default Whisper model")
+set(WHISPER_MODEL_PATH "${CMAKE_SOURCE_DIR}/models/ggml-small.en.bin" CACHE FILEPATH "Default Whisper model")
 find_path(WHISPER_INCLUDE_DIRS NAMES whisper.h HINTS "${WHISPER_ROOT}/include" REQUIRED)
 find_path(GGML_INCLUDE_DIR NAMES ggml.h HINTS "${WHISPER_ROOT}/include" "${WHISPER_ROOT}/ggml/include" REQUIRED)
 find_library(WHISPER_LIB NAMES whisper HINTS "${WHISPER_ROOT}/lib" "${WHISPER_ROOT}/build/bin" REQUIRED)
+
+# audio.cpp's C API is built separately, just like whisper.cpp.
+set(AUDIOCPP_ROOT "${CMAKE_SOURCE_DIR}/dependencies/audio.cpp" CACHE PATH "audio.cpp installation or source root")
+set(TTS_MODEL_PATH "${CMAKE_SOURCE_DIR}/models/kokoro-82m-q8_0.gguf" CACHE FILEPATH "Default local TTS model")
+find_path(AUDIOCPP_INCLUDE_DIR NAMES audiocpp.h HINTS "${AUDIOCPP_ROOT}/include" REQUIRED)
+find_library(AUDIOCPP_LIB NAMES audiocpp HINTS "${AUDIOCPP_ROOT}/lib" "${AUDIOCPP_ROOT}/libs" "${AUDIOCPP_ROOT}/build/bin" REQUIRED)
 
 # Add main executable
 add_executable(Magneto 
@@ -45,7 +51,8 @@ add_executable(Magneto
     include/CommandListModel.h
     include/CommandResponder.h
     include/ChatterboxClient.h
-    include/AudioChunkWriter.h
+    include/SpeechSynthesizer.h
+    include/LocalTtsClient.h
     include/StreamPlayer.h
     include/SpeechOutput.h
     include/SystemMonitor.h
@@ -64,12 +71,12 @@ add_executable(Magneto
     src/CommandListModel.cpp
     src/CommandResponder.cpp
     src/ChatterboxClient.cpp
-    src/AudioChunkWriter.cpp
+    src/LocalTtsClient.cpp
     src/StreamPlayer.cpp
     src/SpeechOutput.cpp
     src/SystemMonitor.cpp
 )
-target_compile_definitions(Magneto PRIVATE MAGNETO_DEFAULT_WHISPER_MODEL="${WHISPER_MODEL_PATH}")
+target_compile_definitions(Magneto PRIVATE MAGNETO_DEFAULT_WHISPER_MODEL="${WHISPER_MODEL_PATH}" MAGNETO_DEFAULT_TTS_MODEL="${TTS_MODEL_PATH}")
 
 target_link_libraries(Magneto PRIVATE 
     Qt6::Core 
@@ -80,6 +87,7 @@ target_link_libraries(Magneto PRIVATE
     spdlog::spdlog
     Eigen3::Eigen
     ${WHISPER_LIB}
+    ${AUDIOCPP_LIB}
 )
 
 target_include_directories(Magneto PRIVATE 
@@ -87,6 +95,7 @@ target_include_directories(Magneto PRIVATE
     ${MINIAUDIO_INCLUDE_DIRS}
     ${WHISPER_INCLUDE_DIRS}
     ${GGML_INCLUDE_DIR}
+    ${AUDIOCPP_INCLUDE_DIR}
 )
 
 # Add test suite
@@ -115,6 +124,7 @@ if(BUILD_TESTING)
         tests/SpeechSegmenter_test.cpp
         tests/CommandListModel_test.cpp
         tests/CommandResponder_test.cpp
+        tests/LocalTtsClient_test.cpp
         tests/SystemMonitor_test.cpp
         include/AudioDeviceManager.h
         include/AudioCapture.h
@@ -131,7 +141,8 @@ if(BUILD_TESTING)
         include/CommandListModel.h
         include/CommandResponder.h
         include/ChatterboxClient.h
-        include/AudioChunkWriter.h
+        include/SpeechSynthesizer.h
+        include/LocalTtsClient.h
         include/StreamPlayer.h
         include/SpeechOutput.h
         include/SystemMonitor.h
@@ -150,7 +161,7 @@ if(BUILD_TESTING)
         src/CommandListModel.cpp
         src/CommandResponder.cpp
         src/ChatterboxClient.cpp
-        src/AudioChunkWriter.cpp
+        src/LocalTtsClient.cpp
         src/StreamPlayer.cpp
         src/SpeechOutput.cpp
         src/SystemMonitor.cpp
@@ -164,6 +175,7 @@ if(BUILD_TESTING)
         spdlog::spdlog
         Eigen3::Eigen
         ${WHISPER_LIB}
+        ${AUDIOCPP_LIB}
     )
 
     target_include_directories(unit_tests 
@@ -172,6 +184,7 @@ if(BUILD_TESTING)
         ${MINIAUDIO_INCLUDE_DIRS}
         ${WHISPER_INCLUDE_DIRS}
         ${GGML_INCLUDE_DIR}
+        ${AUDIOCPP_INCLUDE_DIR}
     )
 
     gtest_discover_tests(unit_tests)

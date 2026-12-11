@@ -1,8 +1,8 @@
 #include "SpeechOutput.h"
+#include "ChatterboxClient.h"
 #include "AudioDeviceManager.h"
 #include "Playback.h"
 #include "RecordingManager.h"
-#include <QDir>
 #include <algorithm>
 #include <functional>
 #include <spdlog/spdlog.h>
@@ -12,16 +12,19 @@ namespace magneto {
 
 SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Playback* playback,
                            RecordingManager* recording, QObject* parent)
-    : QObject(parent), m_client(baseUrl, this), m_player(this),
-      m_chunkWriter(QDir::current().filePath("audio_chunks")),
+    : SpeechOutput(new ChatterboxClient(baseUrl), devices, playback, recording, parent) {}
+
+SpeechOutput::SpeechOutput(SpeechSynthesizer* client, AudioDeviceManager* devices, Playback* playback,
+                           RecordingManager* recording, QObject* parent)
+    : QObject(parent), m_client(client), m_player(this),
       m_devices(devices), m_playback(playback), m_recording(recording) {
-    connect(&m_client, &ChatterboxClient::serviceStatusChanged,
+    m_client->setParent(this);
+    connect(m_client, &SpeechSynthesizer::serviceStatusChanged,
             this, &SpeechOutput::serviceStatusChanged);
-    connect(&m_client, &ChatterboxClient::audioFormat, this, [this](int rate, int channels) {
-        m_chunkWriter.beginStream(rate, channels);
+    connect(m_client, &SpeechSynthesizer::audioFormat, this, [this](int rate, int channels) {
         if (m_playerSession) {
             if (rate != m_sampleRate || channels != m_channels)
-                failRequest("Chatterbox changed audio format during speech playback.");
+                failRequest("Speech synthesis changed audio format during playback.");
             return;
         }
         if (m_playback->isPlaying() || m_recording->isRecording()) {
@@ -40,24 +43,22 @@ SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Pla
         }
         fail("Playback device not found: " + m_sessionDeviceName);
     });
-    connect(&m_client, &ChatterboxClient::audioReceived, this,
+    connect(m_client, &SpeechSynthesizer::audioReceived, this,
             [this](const QByteArray& pcm) {
-        spdlog::info("Received Chatterbox audio chunk: {} bytes, {} Hz, {} channel(s).",
+        spdlog::info("Received speech audio chunk: {} bytes, {} Hz, {} channel(s).",
                      pcm.size(), m_sampleRate, m_channels);
-        m_chunkWriter.append(pcm);
         if (!m_segmentBegun) {
             if (!m_player.beginSegment(m_requestText))
                 return;
             m_segmentBegun = true;
         }
-        if (m_player.append(pcm) && (m_player.throttled() || m_chunkWriter.throttled()))
-            m_client.setPaused(true);
+        if (m_player.append(pcm) && m_player.throttled())
+            m_client->setPaused(true);
     });
-    connect(&m_client, &ChatterboxClient::completed, this,
+    connect(m_client, &SpeechSynthesizer::completed, this,
             [this]() {
-        m_chunkWriter.finishStream();
         if (m_player.discardIncompleteFrame()) {
-            failRequest("Chatterbox returned an incomplete audio frame.");
+            failRequest("Speech synthesis returned an incomplete audio frame.");
             return;
         }
         if (!m_player.endSegment())
@@ -65,16 +66,13 @@ SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Pla
         m_requestActive = false;
         pump();
     });
-    connect(&m_client, &ChatterboxClient::errorOccurred, this, &SpeechOutput::failRequest);
+    connect(m_client, &SpeechSynthesizer::errorOccurred, this, &SpeechOutput::failRequest);
     connect(&m_player, &StreamPlayer::errorOccurred, this, &SpeechOutput::fail);
-    connect(&m_chunkWriter, &AudioChunkWriter::errorOccurred,
-            this, &SpeechOutput::setOutputError, Qt::QueuedConnection);
     const auto resumeReads = [this]() {
-        if (!m_player.throttled() && !m_chunkWriter.throttled())
-            m_client.setPaused(false);
+        if (!m_player.throttled())
+            m_client->setPaused(false);
     };
     connect(&m_player, &StreamPlayer::bufferAvailable, this, resumeReads, Qt::QueuedConnection);
-    connect(&m_chunkWriter, &AudioChunkWriter::bufferAvailable, this, resumeReads, Qt::QueuedConnection);
     connect(&m_player, &StreamPlayer::activeChanged, this, [this](bool active) {
         if (active && !m_outputError.isEmpty()) {
             m_outputError.clear();
@@ -101,11 +99,11 @@ SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Pla
 }
 
 QString SpeechOutput::serviceStatus() const {
-    switch (m_client.serviceStatus()) {
-    case ChatterboxClient::ServiceStatus::Checking: return "checking";
-    case ChatterboxClient::ServiceStatus::Ready: return "ready";
-    case ChatterboxClient::ServiceStatus::Loading: return "loading";
-    case ChatterboxClient::ServiceStatus::Unavailable: return "unavailable";
+    switch (m_client->serviceStatus()) {
+    case SpeechSynthesizer::ServiceStatus::Checking: return "checking";
+    case SpeechSynthesizer::ServiceStatus::Ready: return "ready";
+    case SpeechSynthesizer::ServiceStatus::Loading: return "loading";
+    case SpeechSynthesizer::ServiceStatus::Unavailable: return "unavailable";
     }
     Q_UNREACHABLE();
 }
@@ -438,7 +436,7 @@ void SpeechOutput::pump() {
             m_requestActive = true;
             m_segmentBegun = false;
             ++m_segmentsAhead;
-            m_client.speak(m_requestText);
+            m_client->speak(m_requestText);
             return;
         }
         if (!response.finished)
@@ -457,8 +455,7 @@ void SpeechOutput::pump() {
 
 void SpeechOutput::reset() {
     const bool wasActive = active();
-    m_client.cancel();
-    m_chunkWriter.finishStream();
+    m_client->cancel();
     m_player.stop();
     m_requestActive = false;
     m_playerSession = false;
@@ -480,8 +477,7 @@ void SpeechOutput::failRequest(const QString& error) {
         return;
     }
     const bool wasActive = active();
-    m_client.cancel();
-    m_chunkWriter.finishStream();
+    m_client->cancel();
     m_requestActive = false;
     m_responses.clear();
     const int discarded = m_player.discardIncompleteFrame();

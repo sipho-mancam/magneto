@@ -20,7 +20,6 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
-#include <QtEndian>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <map>
@@ -535,7 +534,7 @@ TEST_F(CommandResponderTest, StreamPlayerHandlesPartialFramesAndDrains) {
     ma_context_uninit(&context);
 }
 
-TEST_F(CommandResponderTest, LogsAndSavesReceivedAudioAsOrderedWavFiles) {
+TEST_F(CommandResponderTest, PlaysAudioWithoutSavingChunks) {
     TestServer server;
     ASSERT_TRUE(server.listen());
     magneto::AudioDeviceManager devices;
@@ -560,6 +559,7 @@ TEST_F(CommandResponderTest, LogsAndSavesReceivedAudioAsOrderedWavFiles) {
         magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
         output.setDeviceName("NULL Playback Device");
         QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+        QSignalSpy played(&output, &magneto::SpeechOutput::playbackActiveChanged);
         output.beginResponse(0);
         output.appendResponse(0, "Hello.");
         output.finishResponse(0);
@@ -573,40 +573,18 @@ TEST_F(CommandResponderTest, LogsAndSavesReceivedAudioAsOrderedWavFiles) {
         server.send(0, body, true);
         ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
         ASSERT_TRUE(errors.isEmpty());
-        ASSERT_TRUE(waitFor([&]() {
-            return QDir("audio_chunks").entryList({"*.wav"}, QDir::Files).size() == 3 || !errors.isEmpty();
-        }));
-        ASSERT_TRUE(errors.isEmpty());
+        ASSERT_EQ(played.size(), 2);
+        EXPECT_TRUE(played[0][0].toBool());
+        EXPECT_FALSE(played[1][0].toBool());
     }
-    EXPECT_EQ(QString::fromStdString(logs.str()).count("Received Chatterbox audio chunk:"), 3);
-
-    const auto files = QDir("audio_chunks").entryInfoList({"*.wav"}, QDir::Files, QDir::Name);
-    ASSERT_EQ(files.size(), 3);
-    QByteArray samples;
-    for (const auto& info : files) {
-        EXPECT_FALSE(info.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup |
-                                           QFileDevice::ReadOther | QFileDevice::WriteOther));
-        QFile file(info.filePath());
-        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-        const QByteArray wav = file.readAll();
-        ASSERT_EQ(wav.size(), 46);
-        EXPECT_EQ(wav.mid(0, 4), "RIFF");
-        EXPECT_EQ(wav.mid(8, 8), "WAVEfmt ");
-        EXPECT_EQ(wav.mid(36, 4), "data");
-        const auto* bytes = reinterpret_cast<const uchar*>(wav.constData());
-        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 4), 38u);
-        EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 22), 1u);
-        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 24), 8000u);
-        EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 34), 16u);
-        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 40), 2u);
-        samples += wav.mid(44);
-    }
-    EXPECT_EQ(samples, QByteArray("\1\2\3\4\5\6", 6));
+    EXPECT_EQ(QString::fromStdString(logs.str()).count("Received speech audio chunk:"), 3);
+    EXPECT_FALSE(QDir("audio_chunks").exists());
 }
 
-TEST_F(CommandResponderTest, ReportsAudioSaveFailureWithoutStoppingPlayback) {
+TEST_F(CommandResponderTest, PlaybackIgnoresExistingAudioChunksPath) {
     QFile blocked("audio_chunks");
     ASSERT_TRUE(blocked.open(QIODevice::WriteOnly));
+    ASSERT_EQ(blocked.write("existing"), 8);
     blocked.close();
     TestServer server;
     ASSERT_TRUE(server.listen());
@@ -632,66 +610,13 @@ TEST_F(CommandResponderTest, ReportsAudioSaveFailureWithoutStoppingPlayback) {
         "data: {\"type\":\"speech.audio.done\"}\n\n";
     server.begin(0, body.size(), "text/event-stream");
     server.send(0, body, true);
-    ASSERT_TRUE(waitFor([&]() { return !errors.isEmpty(); }));
-    ASSERT_TRUE(waitFor([&]() { return !output.active(); }));
-    ASSERT_EQ(errors.size(), 1);
-    EXPECT_TRUE(errors[0][0].toString().contains("audio chunk directory"));
+    ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
+    EXPECT_TRUE(errors.isEmpty());
     ASSERT_EQ(played.size(), 2);
     EXPECT_TRUE(played[0][0].toBool());
     EXPECT_FALSE(played[1][0].toBool());
-}
-
-TEST_F(CommandResponderTest, SavesStereoSplitFramesAndFlushesOnDestruction) {
-    {
-        magneto::AudioChunkWriter writer("stereo");
-        writer.beginStream(44100, 2);
-        writer.append(QByteArray("\1\2\3", 3));
-        writer.append(QByteArray("\4\5\6\7\10", 5));
-        writer.finishStream();
-    }
-    const auto files = QDir("stereo").entryList({"*.wav"}, QDir::Files);
-    ASSERT_EQ(files.size(), 1);
-    QFile file(QDir("stereo").filePath(files[0]));
-    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-    const QByteArray wav = file.readAll();
-    ASSERT_EQ(wav.size(), 52);
-    const auto* bytes = reinterpret_cast<const uchar*>(wav.constData());
-    EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 22), 2u);
-    EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 24), 44100u);
-    EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 40), 8u);
-    EXPECT_EQ(wav.mid(44), QByteArray("\1\2\3\4\5\6\7\10", 8));
-}
-
-TEST_F(CommandResponderTest, SavesManySmallChunksInOrder) {
-    std::ostringstream logs;
-    struct RestoreLogger {
-        std::shared_ptr<spdlog::logger> original;
-        ~RestoreLogger() { spdlog::set_default_logger(original); }
-    } restore{spdlog::default_logger()};
-    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logs);
-    auto logger = std::make_shared<spdlog::logger>("audio-burst-test", sink);
-    logger->set_level(spdlog::level::warn);
-    spdlog::set_default_logger(logger);
-    {
-        magneto::AudioChunkWriter writer("burst");
-        writer.beginStream(8000, 1);
-        for (int i = 0; i < 300; ++i) {
-            QByteArray sample;
-            sample.append(static_cast<char>(i & 0xff));
-            sample.append(static_cast<char>(i >> 8));
-            writer.append(sample);
-        }
-        writer.finishStream();
-    }
-    const auto files = QDir("burst").entryList({"*.wav"}, QDir::Files, QDir::Name);
-    ASSERT_EQ(files.size(), 300);
-    for (qsizetype i = 0; i < files.size(); ++i) {
-        QFile file(QDir("burst").filePath(files[i]));
-        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-        const QByteArray wav = file.readAll();
-        ASSERT_EQ(wav.size(), 46);
-        EXPECT_EQ(qFromLittleEndian<quint16>(reinterpret_cast<const uchar*>(wav.constData() + 44)), i);
-    }
+    ASSERT_TRUE(blocked.open(QIODevice::ReadOnly));
+    EXPECT_EQ(blocked.readAll(), "existing");
 }
 
 TEST_F(CommandResponderTest, SpeechRequestsStayInCommandOrder) {
@@ -800,15 +725,7 @@ TEST_F(CommandResponderTest, QueuesLargeAudioBurstsWithoutDroppingLaterChunks) {
     ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
     EXPECT_TRUE(errors.isEmpty());
     EXPECT_EQ(playbackChanges.size(), 2);
-    ASSERT_TRUE(waitFor([&]() {
-        return QDir("audio_chunks").entryList({"*.wav"}, QDir::Files).size() == 3 || !errors.isEmpty();
-    }, 8000));
-    ASSERT_TRUE(errors.isEmpty());
-    const auto files = QDir("audio_chunks").entryInfoList({"*.wav"}, QDir::Files, QDir::Name);
-    ASSERT_EQ(files.size(), 3);
-    EXPECT_EQ(files[0].size(), audio.size() + 44);
-    EXPECT_EQ(files[1].size(), audio.size() + 44);
-    EXPECT_EQ(files[2].size(), 48);
+    EXPECT_FALSE(QDir("audio_chunks").exists());
 }
 
 TEST_F(CommandResponderTest, FullSpeechPreservesUnicodeAcrossFragments) {
