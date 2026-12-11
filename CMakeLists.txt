@@ -45,6 +45,7 @@ add_executable(Magneto
     include/CommandListModel.h
     include/CommandResponder.h
     include/ChatterboxClient.h
+    include/AudioChunkWriter.h
     include/StreamPlayer.h
     include/SpeechOutput.h
     include/SystemMonitor.h
@@ -63,6 +64,7 @@ add_executable(Magneto
     src/CommandListModel.cpp
     src/CommandResponder.cpp
     src/ChatterboxClient.cpp
+    src/AudioChunkWriter.cpp
     src/StreamPlayer.cpp
     src/SpeechOutput.cpp
     src/SystemMonitor.cpp
@@ -129,6 +131,7 @@ if(BUILD_TESTING)
         include/CommandListModel.h
         include/CommandResponder.h
         include/ChatterboxClient.h
+        include/AudioChunkWriter.h
         include/StreamPlayer.h
         include/SpeechOutput.h
         include/SystemMonitor.h
@@ -147,6 +150,7 @@ if(BUILD_TESTING)
         src/CommandListModel.cpp
         src/CommandResponder.cpp
         src/ChatterboxClient.cpp
+        src/AudioChunkWriter.cpp
         src/StreamPlayer.cpp
         src/SpeechOutput.cpp
         src/SystemMonitor.cpp

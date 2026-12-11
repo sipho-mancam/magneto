@@ -3,3 +3,4 @@ vcpkg_installed/*
 depencies/*
 sounds/*
 images/*
+/audio_chunks/

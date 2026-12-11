@@ -6,7 +6,8 @@
 
 namespace magneto {
 namespace {
-constexpr qsizetype maxPendingBytes = 12 * 1024 * 1024;
+constexpr qsizetype highWaterBytes = 12 * 1024 * 1024;
+constexpr qsizetype lowWaterBytes = 6 * 1024 * 1024;
 }
 
 StreamPlayer::StreamPlayer(QObject* parent) : QObject(parent) {
@@ -58,13 +59,19 @@ bool StreamPlayer::initialize(int sampleRate, int channels, ma_context* context,
     return true;
 }
 
+bool StreamPlayer::beginSegment(const QString& text) {
+    if (!m_deviceInitialized || m_inputFinished ||
+        m_totalBytes % static_cast<quint64>(m_bytesPerFrame) != 0) {
+        emit errorOccurred("Cannot start a speech segment without an aligned audio stream.");
+        return false;
+    }
+    m_segments.enqueue({m_totalBytes / static_cast<quint64>(m_bytesPerFrame), text});
+    return true;
+}
+
 bool StreamPlayer::append(const QByteArray& pcm) {
     if (!m_deviceInitialized || m_inputFinished) {
         emit errorOccurred("Received audio without an active speech stream.");
-        return false;
-    }
-    if (m_pending.size() - m_pendingOffset + pcm.size() > maxPendingBytes) {
-        emit errorOccurred("Speech playback buffer exceeded its size limit.");
         return false;
     }
     if (m_pendingOffset) {
@@ -72,8 +79,19 @@ bool StreamPlayer::append(const QByteArray& pcm) {
         m_pendingOffset = 0;
     }
     m_pending += pcm;
+    m_totalBytes += static_cast<quint64>(pcm.size());
     pump();
+    if (m_pending.size() - m_pendingOffset >= highWaterBytes)
+        m_throttled = true;
     return m_deviceInitialized;
+}
+
+bool StreamPlayer::endSegment() {
+    if (!m_deviceInitialized || m_totalBytes % static_cast<quint64>(m_bytesPerFrame) != 0) {
+        emit errorOccurred("Chatterbox returned an incomplete audio frame.");
+        return false;
+    }
+    return true;
 }
 
 bool StreamPlayer::finishInput() {
@@ -84,6 +102,24 @@ bool StreamPlayer::finishInput() {
     m_inputFinished = true;
     pump();
     return m_deviceInitialized;
+}
+
+int StreamPlayer::discardIncompleteFrame() {
+    if (!m_deviceInitialized) {
+        emit errorOccurred("Cannot finish an inactive speech stream.");
+        return 0;
+    }
+    const int remainder = static_cast<int>((m_pending.size() - m_pendingOffset) % m_bytesPerFrame);
+    if (remainder) {
+        m_pending.chop(remainder);
+        m_totalBytes -= static_cast<quint64>(remainder);
+    }
+    return remainder;
+}
+
+void StreamPlayer::resumeInput() {
+    m_inputFinished = false;
+    m_drainTimer.invalidate();
 }
 
 bool StreamPlayer::startDevice() {
@@ -117,6 +153,16 @@ void StreamPlayer::pump() {
     }
     if (!m_started && ma_pcm_rb_available_read(&m_ring) && !startDevice())
         return;
+    const auto played = m_playedFrames.load(std::memory_order_relaxed);
+    while (!m_segments.isEmpty() && m_segments.head().startFrame <= played &&
+           m_segments.head().startFrame < m_totalBytes / static_cast<quint64>(m_bytesPerFrame)) {
+        const QString text = m_segments.dequeue().text;
+        emit segmentStarted(text);
+    }
+    if (m_throttled && m_pending.size() - m_pendingOffset <= lowWaterBytes) {
+        m_throttled = false;
+        emit bufferAvailable();
+    }
     if (m_inputFinished && m_pending.isEmpty() && ma_pcm_rb_available_read(&m_ring) == 0) {
         if (!m_drainTimer.isValid())
             m_drainTimer.start();
@@ -141,7 +187,11 @@ void StreamPlayer::stop() {
     }
     m_pending.clear();
     m_pendingOffset = 0;
+    m_segments.clear();
+    m_totalBytes = 0;
+    m_playedFrames.store(0, std::memory_order_relaxed);
     m_inputFinished = false;
+    m_throttled = false;
     m_drainTimer.invalidate();
     if (m_started) {
         m_started = false;
@@ -163,6 +213,7 @@ void StreamPlayer::audioCallback(ma_device* device, void* output, const void*, m
         const auto bytes = static_cast<std::size_t>(available) * bytesPerFrame;
         std::memcpy(destination, source, bytes);
         ma_pcm_rb_commit_read(&self->m_ring, available);
+        self->m_playedFrames.fetch_add(available, std::memory_order_relaxed);
         destination += bytes;
         remaining -= available;
     }

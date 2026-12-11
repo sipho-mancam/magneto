@@ -1,6 +1,7 @@
 #include "Playback.h"
 #include "AudioDeviceManager.h"
 #include "miniaudio.h"
+#include <spdlog/spdlog.h>
 #include <iostream>
 #include <algorithm>
 
@@ -14,27 +15,30 @@ Playback::~Playback() {
     stopPlayback();
 }
 
+bool Playback::reportFailure(const QString& message, ma_result result) {
+    if (result == MA_SUCCESS)
+        spdlog::error("Playback failed: {}", message.toStdString());
+    else
+        spdlog::error("Playback failed: {} ({})", message.toStdString(), ma_result_description(result));
+    emit errorOccurred(message);
+    return false;
+}
+
 bool Playback::startPlayback(const QString& deviceName) {
     if (m_playingActive.load()) {
-        std::cout << "Playback is already running." << std::endl;
+        spdlog::warn("Playback was not started: playback is already running.");
         return false;
     }
 
-    if (!m_deviceManager) {
-        emit errorOccurred("AudioDeviceManager is null.");
-        return false;
-    }
+    if (!m_deviceManager)
+        return reportFailure("AudioDeviceManager is null.");
 
-    if (m_audioBuffer.empty()) {
-        emit errorOccurred("No audio data set for playback.");
-        return false;
-    }
+    if (m_audioBuffer.empty())
+        return reportFailure("No audio data set for playback.");
 
     ma_context* context = m_deviceManager->getContext();
-    if (!context) {
-        emit errorOccurred("No valid audio context available.");
-        return false;
-    }
+    if (!context)
+        return reportFailure("No valid audio context available.");
 
     // Find the device by name
     std::string targetName = deviceName.toStdString();
@@ -50,10 +54,8 @@ bool Playback::startPlayback(const QString& deviceName) {
         }
     }
 
-    if (!found) {
-        emit errorOccurred("Playback device not found: " + deviceName);
-        return false;
-    }
+    if (!found)
+        return reportFailure("Playback device not found: " + deviceName);
 
     // Configure the device
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
@@ -67,17 +69,16 @@ bool Playback::startPlayback(const QString& deviceName) {
     // In miniaudio, ma_device_config has pDeviceID in its playback/capture sub-structs.
     config.playback.pDeviceID = &selectedId;
 
-    if (ma_device_init(context, &config, &m_device) != MA_SUCCESS) {
-        emit errorOccurred("Failed to initialize playback device.");
-        return false;
-    }
+    const ma_result initResult = ma_device_init(context, &config, &m_device);
+    if (initResult != MA_SUCCESS)
+        return reportFailure("Failed to initialize playback device.", initResult);
     m_deviceInitialized = true;
 
-    if (ma_device_start(&m_device) != MA_SUCCESS) {
+    const ma_result startResult = ma_device_start(&m_device);
+    if (startResult != MA_SUCCESS) {
         ma_device_uninit(&m_device);
         m_deviceInitialized = false;
-        emit errorOccurred("Failed to start playback device.");
-        return false;
+        return reportFailure("Failed to start playback device.", startResult);
     }
 
     m_playingActive.store(true);

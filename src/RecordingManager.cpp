@@ -2,6 +2,7 @@
 #include "AudioCapture.h"
 #include "Playback.h"
 #include "AudioDeviceManager.h"
+#include <spdlog/spdlog.h>
 #include <iostream>
 
 namespace magneto {
@@ -65,6 +66,7 @@ void RecordingManager::setRecording(bool active) {
 
 bool RecordingManager::playRecorded(const QString& deviceName) {
     if (m_recordedData.empty()) {
+        spdlog::error("Playback failed: No recorded data to play.");
         emit errorOccurred("No recorded data to play.");
         return false;
     }

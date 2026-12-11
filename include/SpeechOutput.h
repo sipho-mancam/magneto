@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ChatterboxClient.h"
+#include "AudioChunkWriter.h"
 #include "StreamPlayer.h"
 #include <QObject>
 #include <QQueue>
@@ -25,7 +26,7 @@ class SpeechOutput : public QObject {
 public:
     SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Playback* playback,
                  RecordingManager* recording, QObject* parent = nullptr);
-    bool active() const { return !m_responses.empty(); }
+    bool active() const { return !m_responses.empty() || m_requestActive || m_playerSession; }
     QString deviceName() const { return m_deviceName; }
     QString serviceStatus() const;
     QString serviceDetail() const { return m_client.serviceDetail(); }
@@ -71,10 +72,14 @@ private:
     void queueSpeech(Response& response);
     void pump();
     void setCurrentText(const QString& text);
+    void failRequest(const QString& error);
+    void setOutputError(const QString& error);
+    void reportError(const QString& error);
     void fail(const QString& error);
 
     ChatterboxClient m_client;
     StreamPlayer m_player;
+    AudioChunkWriter m_chunkWriter;
     AudioDeviceManager* m_devices;
     Playback* m_playback;
     RecordingManager* m_recording;
@@ -83,7 +88,14 @@ private:
     QString m_sessionDeviceName;
     QString m_outputError;
     QString m_currentText;
+    QString m_requestText;
     bool m_requestActive = false;
+    bool m_playerSession = false;
+    bool m_inputFinishing = false;
+    bool m_segmentBegun = false;
+    int m_sampleRate = 0;
+    int m_channels = 0;
+    int m_segmentsAhead = 0;
 };
 
 } // namespace magneto

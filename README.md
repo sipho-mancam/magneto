@@ -134,10 +134,27 @@ the playback device selected in Audio Settings. For speech only, bracketed and
 parenthesized annotations, common Markdown formatting, and emoji are removed, and
 paragraph text is retained with line breaks replaced by spaces. Link labels are
 spoken, but destinations and images are omitted; the displayed response is
-unchanged. An unfinished annotation is omitted from speech. The application waits for the full
-response, joins whitespace into a single paragraph, and sends consecutive
-300-word groups, with any remaining words in the final request. Words are
-separated by spaces; groups are not split by character count. The server's
+unchanged. An unfinished annotation is omitted from speech. While the model is
+responding, speech is sent at a sentence boundary after at least 30 words, or
+after 300 complete words. The remaining words are sent when the response
+finishes. Words are separated by spaces; groups are not split by character
+count. Chatterbox prepares the next group while the current audio plays,
+and audio chunks are queued in order; network reads pause when the playback
+buffer is full and resume as it drains. Network or synthesis delays can still
+cause pauses. Each received audio chunk is logged and saved asynchronously as a 16-bit PCM WAV
+file in `audio_chunks/` relative to the application's working directory.
+Filenames identify the application session and chunk order. A PCM frame split
+across chunks is saved with the following chunk; an incomplete final frame is
+reported. These files contain spoken responses, are readable only by the file
+owner, are not automatically deleted, and can be removed manually. Network
+reads also pause if the file-writing queue fills. Saving
+failures are reported without stopping playback. If a Chatterbox stream fails,
+already buffered complete audio
+frames continue playing; an incomplete frame is discarded and reported.
+Oversized or invalid audio events and playback device errors are also reported.
+Failed playback attempts are logged with their error details.
+If the model fails, speech already sent may still play, but unsent text is
+discarded. The server's
 configured text length limit still applies, and oversized requests are reported.
 Chatterbox defaults to
 `http://localhost:4123`; set `MAGNETO_CHATTERBOX_URL` to change it. Start the

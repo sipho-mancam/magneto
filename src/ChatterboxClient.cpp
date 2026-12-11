@@ -6,11 +6,13 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QScopedValueRollback>
 
 namespace magneto {
 namespace {
 constexpr qsizetype maxEventBytes = 16 * 1024 * 1024;
 constexpr qsizetype maxHealthBytes = 64 * 1024;
+constexpr qint64 readBlockBytes = 64 * 1024;
 
 bool validBaseUrl(const QUrl& url) {
     return url.isValid() && !url.host().isEmpty() &&
@@ -112,42 +114,25 @@ void ChatterboxClient::speak(const QString& text) {
     m_buffer.clear();
     m_eventData.clear();
     m_failed = m_formatSeen = m_audioSeen = m_done = false;
+    m_paused = m_replyFinished = m_eofHandled = false;
     QNetworkRequest request(m_baseUrl.resolved(QUrl("/v1/audio/speech")));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Accept", "text/event-stream");
     const QJsonObject body{{"input", text}, {"stream_format", "sse"}};
     m_reply = m_network->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     auto* reply = m_reply;
+    reply->setReadBufferSize(readBlockBytes);
     connect(reply, &QNetworkReply::readyRead, this, &ChatterboxClient::readAvailable);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         if (m_reply != reply)
             return;
+        m_replyFinished = true;
         readAvailable();
-        if (m_reply != reply)
-            return;
-        if (!m_failed && reply->error() != QNetworkReply::NoError) {
-            fail(reply->errorString());
-        } else if (!m_failed) {
-            if (!m_buffer.isEmpty() || !m_eventData.isEmpty()) {
-                m_buffer += "\n\n";
-                readAvailable();
-            }
-            if (m_reply != reply)
-                return;
-            if (!m_failed && !m_done)
-                fail("Chatterbox stream ended before its completion event.");
-        }
-        if (m_reply != reply)
-            return;
-        const bool succeeded = !m_failed;
-        m_reply = nullptr;
-        reply->deleteLater();
-        if (succeeded)
-            emit completed();
-    });
+    }, Qt::QueuedConnection);
 }
 
 void ChatterboxClient::cancel() {
+    m_paused = false;
     if (!m_reply)
         return;
     auto* reply = m_reply;
@@ -159,48 +144,110 @@ void ChatterboxClient::cancel() {
     m_eventData.clear();
 }
 
+void ChatterboxClient::setPaused(bool paused) {
+    if (m_paused == paused)
+        return;
+    m_paused = paused;
+    if (!paused)
+        readAvailable();
+}
+
+void ChatterboxClient::finishReply() {
+    auto* reply = m_reply;
+    const bool succeeded = !m_failed;
+    m_reply = nullptr;
+    reply->deleteLater();
+    if (succeeded)
+        emit completed();
+}
+
 void ChatterboxClient::readAvailable() {
-    if (!m_reply || m_failed)
+    if (!m_reply || m_paused || m_reading)
         return;
-    if (m_reply->error() != QNetworkReply::NoError) {
-        m_reply->readAll();
+    const QScopedValueRollback<bool> reading(m_reading, true);
+    auto* reply = m_reply;
+    if (m_failed) {
+        if (m_replyFinished)
+            finishReply();
         return;
     }
-    const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray contentType = reply->rawHeader("Content-Type").toLower();
+    if (reply->error() != QNetworkReply::NoError &&
+        (status >= 400 || !contentType.startsWith("text/event-stream"))) {
+        if (m_replyFinished) {
+            fail(reply->errorString());
+            if (m_reply == reply)
+                finishReply();
+        }
+        return;
+    }
     if (status >= 400) {
-        m_reply->readAll();
+        reply->readAll();
+        if (m_replyFinished) {
+            fail("Chatterbox returned HTTP status " + QString::number(status) + ".");
+            if (m_reply == reply)
+                finishReply();
+        }
         return;
     }
-    const QByteArray contentType = m_reply->rawHeader("Content-Type").toLower();
     if (!contentType.startsWith("text/event-stream")) {
         fail("Chatterbox returned an unexpected content type.");
+        if (m_reply == reply && m_replyFinished)
+            finishReply();
         return;
     }
-    m_buffer += m_reply->readAll();
-    if (m_buffer.size() + m_eventData.size() > maxEventBytes) {
-        fail("Chatterbox audio event exceeds the size limit.");
-        return;
-    }
-    qsizetype newline;
-    while (m_reply && !m_failed && (newline = m_buffer.indexOf('\n')) >= 0) {
-        QByteArray line = m_buffer.left(newline);
-        m_buffer.remove(0, newline + 1);
-        if (line.endsWith('\r'))
-            line.chop(1);
-        if (line.isEmpty()) {
-            if (!m_eventData.isEmpty()) {
-                const QByteArray event = std::move(m_eventData);
-                m_eventData.clear();
-                processEvent(event);
+    while (m_reply == reply && !m_failed && !m_paused) {
+        const qsizetype newline = m_buffer.indexOf('\n');
+        if (newline >= 0) {
+            if (newline + m_eventData.size() > maxEventBytes) {
+                fail("Chatterbox audio event exceeds the size limit.");
+                break;
             }
-        } else if (line.startsWith("data:")) {
-            line.remove(0, 5);
-            if (line.startsWith(' '))
-                line.remove(0, 1);
-            if (!m_eventData.isEmpty())
-                m_eventData += '\n';
-            m_eventData += line;
+            QByteArray line = m_buffer.left(newline);
+            m_buffer.remove(0, newline + 1);
+            if (line.endsWith('\r'))
+                line.chop(1);
+            if (line.isEmpty()) {
+                if (!m_eventData.isEmpty()) {
+                    const QByteArray event = std::move(m_eventData);
+                    m_eventData.clear();
+                    processEvent(event);
+                }
+            } else if (line.startsWith("data:")) {
+                line.remove(0, 5);
+                if (line.startsWith(' '))
+                    line.remove(0, 1);
+                if (!m_eventData.isEmpty())
+                    m_eventData += '\n';
+                m_eventData += line;
+            }
+        } else if (m_buffer.size() + m_eventData.size() > maxEventBytes) {
+            fail("Chatterbox audio event exceeds the size limit.");
+        } else if (reply->bytesAvailable() > 0) {
+            const QByteArray data = reply->read(readBlockBytes);
+            if (data.isEmpty()) {
+                fail("Failed to read the Chatterbox audio stream.");
+                break;
+            }
+            m_buffer += data;
+        } else if (m_replyFinished && !m_eofHandled &&
+                   (!m_buffer.isEmpty() || !m_eventData.isEmpty())) {
+            m_eofHandled = true;
+            m_buffer += "\n\n";
+        } else {
+            break;
         }
+    }
+    if (m_reply != reply || m_paused)
+        return;
+    if (m_replyFinished) {
+        if (!m_failed && reply->error() != QNetworkReply::NoError)
+            fail(reply->errorString());
+        else if (!m_failed && !m_done)
+            fail("Chatterbox stream ended before its completion event.");
+        if (m_reply == reply)
+            finishReply();
     }
 }
 

@@ -10,14 +10,21 @@
 #include "Playback.h"
 #include "RecordingManager.h"
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QtEndian>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 #include <map>
+#include <sstream>
 #include <vector>
 
 namespace {
@@ -112,10 +119,22 @@ QString role(const magneto::CommandListModel& model, int row, int role) {
 
 class CommandResponderTest : public ::testing::Test {
 protected:
+    void SetUp() override {
+        ASSERT_TRUE(directory.isValid());
+        previousDirectory = QDir::currentPath();
+        ASSERT_TRUE(QDir::setCurrent(directory.path()));
+    }
+
+    void TearDown() override {
+        ASSERT_TRUE(QDir::setCurrent(previousDirectory));
+    }
+
     int argc = 1;
     char name[23] = "command-responder-test";
     char* argv[2] = {name, nullptr};
     QCoreApplication app{argc, argv};
+    QTemporaryDir directory;
+    QString previousDirectory;
 };
 
 } // namespace
@@ -283,6 +302,69 @@ TEST_F(CommandResponderTest, ChatterboxDecodesFragmentedEventsAndRequiresComplet
     EXPECT_EQ(complete.size(), 1);
 }
 
+TEST_F(CommandResponderTest, ChatterboxResumesBufferedEventsInOrderAfterPause) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::ChatterboxClient client(QUrl(QString::fromStdString(server.url())));
+    QSignalSpy audio(&client, &magneto::ChatterboxClient::audioReceived);
+    QSignalSpy complete(&client, &magneto::ChatterboxClient::completed);
+    QSignalSpy errors(&client, &magneto::ChatterboxClient::errorOccurred);
+    QObject::connect(&client, &magneto::ChatterboxClient::audioReceived, &client,
+                     [&client, &audio](const QByteArray&) {
+        if (audio.size() == 1)
+            client.setPaused(true);
+    });
+    client.speak("Hello");
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AAE=\"}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AgM=\"}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"BAU=\"}\n\n"
+        "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(0, body.size(), "text/event-stream");
+    server.send(0, body, true);
+    ASSERT_TRUE(waitFor([&]() { return audio.size() == 1 || !errors.isEmpty(); }));
+    ASSERT_TRUE(errors.isEmpty());
+    QTest::qWait(50);
+    EXPECT_EQ(audio.size(), 1);
+    EXPECT_TRUE(complete.isEmpty());
+    client.setPaused(false);
+    ASSERT_TRUE(waitFor([&]() { return complete.size() == 1 || !errors.isEmpty(); }));
+    ASSERT_TRUE(errors.isEmpty());
+    ASSERT_EQ(audio.size(), 3);
+    EXPECT_EQ(audio[0][0].toByteArray(), QByteArray("\0\1", 2));
+    EXPECT_EQ(audio[1][0].toByteArray(), QByteArray("\2\3", 2));
+    EXPECT_EQ(audio[2][0].toByteArray(), QByteArray("\4\5", 2));
+}
+
+TEST_F(CommandResponderTest, DeliversBufferedEventsBeforeReportingNetworkFailure) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::ChatterboxClient client(QUrl(QString::fromStdString(server.url())));
+    QSignalSpy audio(&client, &magneto::ChatterboxClient::audioReceived);
+    QSignalSpy errors(&client, &magneto::ChatterboxClient::errorOccurred);
+    QObject::connect(&client, &magneto::ChatterboxClient::audioReceived, &client,
+                     [&client, &audio](const QByteArray&) {
+        if (audio.size() == 1)
+            client.setPaused(true);
+    });
+    client.speak("Hello");
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const QByteArray info = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n";
+    const QByteArray first = "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AAE=\"}\n\n";
+    const QByteArray second = "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AgM=\"}\n\n";
+    server.begin(0, info.size() + first.size() + second.size() + 100, "text/event-stream");
+    server.send(0, info + first);
+    ASSERT_TRUE(waitFor([&]() { return audio.size() == 1; }));
+    server.send(0, second, true);
+    QTest::qWait(50);
+    EXPECT_TRUE(errors.isEmpty());
+    client.setPaused(false);
+    ASSERT_TRUE(waitFor([&]() { return !errors.isEmpty(); }));
+    ASSERT_EQ(audio.size(), 2);
+    EXPECT_EQ(audio[1][0].toByteArray(), QByteArray("\2\3", 2));
+}
+
 TEST_F(CommandResponderTest, ChatterboxRejectsBadFormatAndInvalidAudio) {
     TestServer server;
     ASSERT_TRUE(server.listen());
@@ -388,7 +470,7 @@ TEST_F(CommandResponderTest, SpeechOutputRetainsErrorsUntilPlaybackStarts) {
     output.appendResponse(0, "First. ");
     output.finishResponse(0);
     ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
-    EXPECT_EQ(output.currentText(), "First.");
+    EXPECT_TRUE(output.currentText().isEmpty());
     const QByteArray invalid = "data: {\"type\":\"unknown\"}\n\n";
     server.begin(0, invalid.size(), "text/event-stream");
     server.send(0, invalid, true);
@@ -423,6 +505,9 @@ TEST_F(CommandResponderTest, StreamPlayerHandlesPartialFramesAndDrains) {
         QSignalSpy active(&player, &magneto::StreamPlayer::activeChanged);
         QSignalSpy drained(&player, &magneto::StreamPlayer::drained);
         QSignalSpy errors(&player, &magneto::StreamPlayer::errorOccurred);
+        EXPECT_FALSE(player.beginSegment("invalid"));
+        EXPECT_EQ(errors.size(), 1);
+        errors.clear();
         ASSERT_TRUE(player.initialize(8000, 1, &context, devices[0].id));
         ASSERT_TRUE(player.append(QByteArray(1, '\0')));
         EXPECT_FALSE(player.active());
@@ -436,17 +521,177 @@ TEST_F(CommandResponderTest, StreamPlayerHandlesPartialFramesAndDrains) {
 
         ASSERT_TRUE(player.initialize(8000, 1, &context, devices[0].id));
         ASSERT_TRUE(player.append(QByteArray(1, '\0')));
+        EXPECT_FALSE(player.endSegment());
         EXPECT_FALSE(player.finishInput());
-        EXPECT_EQ(errors.size(), 1);
+        EXPECT_EQ(errors.size(), 2);
         player.stop();
 
         ASSERT_TRUE(player.initialize(8000, 1, &context, devices[0].id));
         ASSERT_TRUE(player.append(QByteArray(6 * 8000 * 2, '\0')));
         ASSERT_TRUE(player.finishInput());
         ASSERT_TRUE(waitFor([&]() { return drained.size() == 2; }, 8000));
-        EXPECT_EQ(errors.size(), 1);
+        EXPECT_EQ(errors.size(), 2);
     }
     ma_context_uninit(&context);
+}
+
+TEST_F(CommandResponderTest, LogsAndSavesReceivedAudioAsOrderedWavFiles) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    std::ostringstream logs;
+    struct RestoreLogger {
+        std::shared_ptr<spdlog::logger> original;
+        ~RestoreLogger() { spdlog::set_default_logger(original); }
+    } restore{spdlog::default_logger()};
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logs);
+    auto logger = std::make_shared<spdlog::logger>("audio-test", sink);
+    logger->set_pattern("%v");
+    spdlog::set_default_logger(logger);
+    {
+        magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+        output.setDeviceName("NULL Playback Device");
+        QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+        output.beginResponse(0);
+        output.appendResponse(0, "Hello.");
+        output.finishResponse(0);
+        ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+        const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+            "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AQID\"}\n\n"
+            "data: {\"type\":\"speech.audio.delta\",\"audio\":\"BA==\"}\n\n"
+            "data: {\"type\":\"speech.audio.delta\",\"audio\":\"BQY=\"}\n\n"
+            "data: {\"type\":\"speech.audio.done\"}\n\n";
+        server.begin(0, body.size(), "text/event-stream");
+        server.send(0, body, true);
+        ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
+        ASSERT_TRUE(errors.isEmpty());
+        ASSERT_TRUE(waitFor([&]() {
+            return QDir("audio_chunks").entryList({"*.wav"}, QDir::Files).size() == 3 || !errors.isEmpty();
+        }));
+        ASSERT_TRUE(errors.isEmpty());
+    }
+    EXPECT_EQ(QString::fromStdString(logs.str()).count("Received Chatterbox audio chunk:"), 3);
+
+    const auto files = QDir("audio_chunks").entryInfoList({"*.wav"}, QDir::Files, QDir::Name);
+    ASSERT_EQ(files.size(), 3);
+    QByteArray samples;
+    for (const auto& info : files) {
+        EXPECT_FALSE(info.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                           QFileDevice::ReadOther | QFileDevice::WriteOther));
+        QFile file(info.filePath());
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const QByteArray wav = file.readAll();
+        ASSERT_EQ(wav.size(), 46);
+        EXPECT_EQ(wav.mid(0, 4), "RIFF");
+        EXPECT_EQ(wav.mid(8, 8), "WAVEfmt ");
+        EXPECT_EQ(wav.mid(36, 4), "data");
+        const auto* bytes = reinterpret_cast<const uchar*>(wav.constData());
+        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 4), 38u);
+        EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 22), 1u);
+        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 24), 8000u);
+        EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 34), 16u);
+        EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 40), 2u);
+        samples += wav.mid(44);
+    }
+    EXPECT_EQ(samples, QByteArray("\1\2\3\4\5\6", 6));
+}
+
+TEST_F(CommandResponderTest, ReportsAudioSaveFailureWithoutStoppingPlayback) {
+    QFile blocked("audio_chunks");
+    ASSERT_TRUE(blocked.open(QIODevice::WriteOnly));
+    blocked.close();
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.setDeviceName("NULL Playback Device");
+    QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+    QSignalSpy played(&output, &magneto::SpeechOutput::playbackActiveChanged);
+    output.beginResponse(0);
+    output.appendResponse(0, "Hello.");
+    output.finishResponse(0);
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AAE=\"}\n\n"
+        "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(0, body.size(), "text/event-stream");
+    server.send(0, body, true);
+    ASSERT_TRUE(waitFor([&]() { return !errors.isEmpty(); }));
+    ASSERT_TRUE(waitFor([&]() { return !output.active(); }));
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0][0].toString().contains("audio chunk directory"));
+    ASSERT_EQ(played.size(), 2);
+    EXPECT_TRUE(played[0][0].toBool());
+    EXPECT_FALSE(played[1][0].toBool());
+}
+
+TEST_F(CommandResponderTest, SavesStereoSplitFramesAndFlushesOnDestruction) {
+    {
+        magneto::AudioChunkWriter writer("stereo");
+        writer.beginStream(44100, 2);
+        writer.append(QByteArray("\1\2\3", 3));
+        writer.append(QByteArray("\4\5\6\7\10", 5));
+        writer.finishStream();
+    }
+    const auto files = QDir("stereo").entryList({"*.wav"}, QDir::Files);
+    ASSERT_EQ(files.size(), 1);
+    QFile file(QDir("stereo").filePath(files[0]));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const QByteArray wav = file.readAll();
+    ASSERT_EQ(wav.size(), 52);
+    const auto* bytes = reinterpret_cast<const uchar*>(wav.constData());
+    EXPECT_EQ(qFromLittleEndian<quint16>(bytes + 22), 2u);
+    EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 24), 44100u);
+    EXPECT_EQ(qFromLittleEndian<quint32>(bytes + 40), 8u);
+    EXPECT_EQ(wav.mid(44), QByteArray("\1\2\3\4\5\6\7\10", 8));
+}
+
+TEST_F(CommandResponderTest, SavesManySmallChunksInOrder) {
+    std::ostringstream logs;
+    struct RestoreLogger {
+        std::shared_ptr<spdlog::logger> original;
+        ~RestoreLogger() { spdlog::set_default_logger(original); }
+    } restore{spdlog::default_logger()};
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logs);
+    auto logger = std::make_shared<spdlog::logger>("audio-burst-test", sink);
+    logger->set_level(spdlog::level::warn);
+    spdlog::set_default_logger(logger);
+    {
+        magneto::AudioChunkWriter writer("burst");
+        writer.beginStream(8000, 1);
+        for (int i = 0; i < 300; ++i) {
+            QByteArray sample;
+            sample.append(static_cast<char>(i & 0xff));
+            sample.append(static_cast<char>(i >> 8));
+            writer.append(sample);
+        }
+        writer.finishStream();
+    }
+    const auto files = QDir("burst").entryList({"*.wav"}, QDir::Files, QDir::Name);
+    ASSERT_EQ(files.size(), 300);
+    for (qsizetype i = 0; i < files.size(); ++i) {
+        QFile file(QDir("burst").filePath(files[i]));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const QByteArray wav = file.readAll();
+        ASSERT_EQ(wav.size(), 46);
+        EXPECT_EQ(qFromLittleEndian<quint16>(reinterpret_cast<const uchar*>(wav.constData() + 44)), i);
+    }
 }
 
 TEST_F(CommandResponderTest, SpeechRequestsStayInCommandOrder) {
@@ -486,12 +731,84 @@ TEST_F(CommandResponderTest, SpeechRequestsStayInCommandOrder) {
     ASSERT_TRUE(errors.isEmpty()) << errors[0][0].toString().toStdString();
     request = magneto::OllamaClient::JSON::parse(server.requests[1].body.toStdString());
     EXPECT_EQ(request["input"], "Second.");
+    EXPECT_EQ(output.currentText(), "First.");
+    EXPECT_EQ(starts.size(), 1);
+    server.begin(1, body.size(), "text/event-stream");
+    server.send(1, body, true);
+    ASSERT_TRUE(waitFor([&]() { return starts.size() == 2 || !errors.isEmpty(); }));
+    EXPECT_TRUE(errors.isEmpty());
     EXPECT_EQ(output.currentText(), "Second.");
-    EXPECT_EQ(starts.size(), 2);
     output.reset();
     EXPECT_FALSE(output.active());
     EXPECT_TRUE(output.currentText().isEmpty());
     EXPECT_TRUE(errors.isEmpty());
+}
+
+TEST_F(CommandResponderTest, QueuesLargeAudioBurstsWithoutDroppingLaterChunks) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.setDeviceName("NULL Playback Device");
+    QSignalSpy starts(&output, &magneto::SpeechOutput::speechSegmentStarted);
+    QSignalSpy playbackChanges(&output, &magneto::SpeechOutput::playbackActiveChanged);
+    QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+    QElapsedTimer playbackTime;
+    QObject::connect(&output, &magneto::SpeechOutput::speechSegmentStarted, &output,
+                     [&playbackTime]() {
+        if (!playbackTime.isValid())
+            playbackTime.start();
+    });
+    output.beginResponse(0);
+    output.appendResponse(0, "First.");
+    output.finishResponse(0);
+    output.beginResponse(1);
+    output.appendResponse(1, "Second.");
+    output.finishResponse(1);
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const QByteArray audio(10 * 1024 * 1024, '\0');
+    const QByteArray delta = "data: {\"type\":\"speech.audio.delta\",\"audio\":\""
+                           + audio.toBase64() + "\"}\n\n";
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":192000,\"channels\":2,\"bits_per_sample\":16}\n\n"
+                          + delta + delta + "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(0, body.size(), "text/event-stream");
+    server.send(0, body, true);
+    ASSERT_TRUE(waitFor([&]() { return starts.size() == 1 || !errors.isEmpty(); }, 10000));
+    ASSERT_TRUE(errors.isEmpty());
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 2 || !errors.isEmpty(); }, 30000));
+    ASSERT_TRUE(errors.isEmpty());
+    EXPECT_EQ(output.currentText(), "First.");
+    EXPECT_EQ(playbackChanges.size(), 1);
+    const QByteArray second = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":192000,\"channels\":2,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"AAAAAA==\"}\n\n"
+        "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(1, second.size(), "text/event-stream");
+    server.send(1, second, true);
+    ASSERT_TRUE(waitFor([&]() { return starts.size() == 2 || !errors.isEmpty(); }, 30000));
+    ASSERT_TRUE(errors.isEmpty());
+    EXPECT_GE(playbackTime.elapsed(), 25000);
+    EXPECT_EQ(output.currentText(), "Second.");
+    EXPECT_EQ(playbackChanges.size(), 1);
+    ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
+    EXPECT_TRUE(errors.isEmpty());
+    EXPECT_EQ(playbackChanges.size(), 2);
+    ASSERT_TRUE(waitFor([&]() {
+        return QDir("audio_chunks").entryList({"*.wav"}, QDir::Files).size() == 3 || !errors.isEmpty();
+    }, 8000));
+    ASSERT_TRUE(errors.isEmpty());
+    const auto files = QDir("audio_chunks").entryInfoList({"*.wav"}, QDir::Files, QDir::Name);
+    ASSERT_EQ(files.size(), 3);
+    EXPECT_EQ(files[0].size(), audio.size() + 44);
+    EXPECT_EQ(files[1].size(), audio.size() + 44);
+    EXPECT_EQ(files[2].size(), 48);
 }
 
 TEST_F(CommandResponderTest, FullSpeechPreservesUnicodeAcrossFragments) {
@@ -548,7 +865,7 @@ TEST_F(CommandResponderTest, FullSpeechIsSentOnceAfterResponseFinishes) {
     EXPECT_TRUE(output.active());
     output.finishResponse(0);
     ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
-    EXPECT_EQ(output.currentText(), "Yes. I can help with your request. Here are the details for completing it safely. Please follow each step carefully. One final note.");
+    EXPECT_TRUE(output.currentText().isEmpty());
 
     const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
         "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(1600, '\0').toBase64()
@@ -579,7 +896,6 @@ TEST_F(CommandResponderTest, SpeechRequestsContainUpTo300WordsInOrder) {
     magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
     output.setDeviceName("NULL Playback Device");
     QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
-    QSignalSpy starts(&output, &magneto::SpeechOutput::speechSegmentStarted);
     const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
         "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(1600, '\0').toBase64()
         + "\"}\n\n" "data: {\"type\":\"speech.audio.done\"}\n\n";
@@ -593,8 +909,10 @@ TEST_F(CommandResponderTest, SpeechRequestsContainUpTo300WordsInOrder) {
         output.beginResponse(count);
         output.appendResponse(count, input.left(8));
         output.appendResponse(count, input.mid(8));
-        QTest::qWait(10);
-        EXPECT_EQ(server.requests.size(), requestIndex);
+        if (count >= 300)
+            ASSERT_TRUE(waitFor([&]() { return server.requests.size() > requestIndex; }));
+        else
+            EXPECT_EQ(server.requests.size(), requestIndex);
         output.finishResponse(count);
         for (int offset = 0; offset < count; offset += 300) {
             ASSERT_TRUE(waitFor([&]() { return server.requests.size() > requestIndex || !errors.isEmpty(); }));
@@ -602,8 +920,6 @@ TEST_F(CommandResponderTest, SpeechRequestsContainUpTo300WordsInOrder) {
             const auto request = magneto::OllamaClient::JSON::parse(server.requests[requestIndex].body.toStdString());
             const QString text = QString::fromStdString(request["input"].get<std::string>());
             EXPECT_EQ(text, words.mid(offset, 300).join(' '));
-            EXPECT_EQ(output.currentText(), text);
-            EXPECT_EQ(starts.size(), static_cast<qsizetype>(requestIndex + 1));
             server.begin(requestIndex, body.size(), "text/event-stream");
             server.send(requestIndex, body, true);
             ++requestIndex;
@@ -689,7 +1005,7 @@ TEST_F(CommandResponderTest, SpeechWordChunkIsNotSplitAtCharacterLimit) {
     output.beginResponse(0);
     output.appendResponse(0, text);
     QTest::qWait(30);
-    EXPECT_TRUE(server.requests.empty());
+    EXPECT_EQ(server.requests.size(), 1u);
     output.finishResponse(0);
     ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
     const auto request = magneto::OllamaClient::JSON::parse(server.requests[0].body.toStdString());
@@ -710,14 +1026,133 @@ TEST_F(CommandResponderTest, FailedResponseDoesNotSendPartialSpeech) {
     magneto::RecordingManager recording(&capture, &playback, &devices);
     magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
     output.beginResponse(0);
-    output.appendResponse(0, QString("Partial response. ").repeated(80));
+    output.appendResponse(0, "Partial response.");
     output.failResponse(0);
     EXPECT_FALSE(output.active());
     QTest::qWait(30);
     EXPECT_TRUE(server.requests.empty());
 }
 
-TEST_F(CommandResponderTest, StartsSpeechAfterOllamaResponseFinishes) {
+TEST_F(CommandResponderTest, StreamingSpeechWaitsForCompleteSentenceWords) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.beginResponse(0);
+    output.appendResponse(0, QString("word ").repeated(29) + "incom");
+    output.appendResponse(0, "plete.");
+    QTest::qWait(30);
+    EXPECT_TRUE(server.requests.empty());
+    output.appendResponse(0, " next");
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const auto request = magneto::OllamaClient::JSON::parse(server.requests[0].body.toStdString());
+    EXPECT_EQ(request["input"], (QString("word ").repeated(29) + "incomplete.").toStdString());
+    output.reset();
+}
+
+TEST_F(CommandResponderTest, FailedStreamingResponseDiscardsUnsentSegments) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.setDeviceName("NULL Playback Device");
+    QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+    output.beginResponse(0);
+    output.appendResponse(0, QString("word ").repeated(29) + "done. ");
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    output.appendResponse(0, QString("discard ").repeated(301));
+    output.failResponse(0);
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(1600, '\0').toBase64()
+        + "\"}\n\n" "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(0, body.size(), "text/event-stream");
+    server.send(0, body, true);
+    ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
+    EXPECT_TRUE(errors.isEmpty());
+    EXPECT_EQ(server.requests.size(), 1u);
+}
+
+TEST_F(CommandResponderTest, RejectsFormatChangesBetweenPrefetchedSegments) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.setDeviceName("NULL Playback Device");
+    QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+    output.beginResponse(0);
+    output.appendResponse(0, QString("word ").repeated(29) + "done. ");
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    output.appendResponse(0, "Next.");
+    output.finishResponse(0);
+    const QByteArray first = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(16000, '\0').toBase64()
+        + "\"}\n\n" "data: {\"type\":\"speech.audio.done\"}\n\n";
+    server.begin(0, first.size(), "text/event-stream");
+    server.send(0, first, true);
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 2 || !errors.isEmpty(); }));
+    ASSERT_TRUE(errors.isEmpty());
+    const QByteArray changed = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":16000,\"channels\":1,\"bits_per_sample\":16}\n\n";
+    server.begin(1, changed.size(), "text/event-stream");
+    server.send(1, changed, true);
+    ASSERT_TRUE(waitFor([&]() { return !errors.isEmpty(); }));
+    EXPECT_TRUE(output.outputError().contains("changed audio format"));
+    EXPECT_TRUE(output.active());
+    ASSERT_TRUE(waitFor([&]() { return !output.active(); }));
+}
+
+TEST_F(CommandResponderTest, PlaysBufferedAudioAfterInterruptedChatterboxStream) {
+    TestServer server;
+    ASSERT_TRUE(server.listen());
+    magneto::AudioDeviceManager devices;
+    auto* context = devices.getContext();
+    ASSERT_NE(context, nullptr);
+    ma_context_uninit(context);
+    const ma_backend backend = ma_backend_null;
+    ASSERT_EQ(ma_context_init(&backend, 1, nullptr, context), MA_SUCCESS);
+    magneto::AudioCapture capture(&devices);
+    magneto::Playback playback(&devices);
+    magneto::RecordingManager recording(&capture, &playback, &devices);
+    magneto::SpeechOutput output(QUrl(QString::fromStdString(server.url())), &devices, &playback, &recording);
+    output.setDeviceName("NULL Playback Device");
+    QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
+    QSignalSpy played(&output, &magneto::SpeechOutput::playbackActiveChanged);
+    output.beginResponse(0);
+    output.appendResponse(0, "First.");
+    output.finishResponse(0);
+    ASSERT_TRUE(waitFor([&]() { return server.requests.size() == 1; }));
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(16001, '\0').toBase64()
+        + "\"}\n\n";
+    server.begin(0, body.size(), "text/event-stream");
+    server.send(0, body, true);
+    ASSERT_TRUE(waitFor([&]() { return !errors.isEmpty(); }));
+    EXPECT_TRUE(output.outputError().contains("incomplete audio frame"));
+    EXPECT_TRUE(output.active());
+    EXPECT_EQ(played.size(), 1);
+    ASSERT_TRUE(waitFor([&]() { return !output.active(); }));
+    EXPECT_EQ(played.size(), 2);
+}
+
+TEST_F(CommandResponderTest, StreamsSpeechBeforeOllamaFinishesAndPrefetchesDuringPlayback) {
     TestServer ollamaServer;
     TestServer speechServer;
     ASSERT_TRUE(ollamaServer.listen());
@@ -748,10 +1183,11 @@ TEST_F(CommandResponderTest, StartsSpeechAfterOllamaResponseFinishes) {
     QObject::connect(&responder, &magneto::CommandResponder::responsesReset,
                      &output, &magneto::SpeechOutput::reset);
     QSignalSpy played(&output, &magneto::SpeechOutput::playbackActiveChanged);
+    QSignalSpy starts(&output, &magneto::SpeechOutput::speechSegmentStarted);
     QSignalSpy errors(&output, &magneto::SpeechOutput::errorOccurred);
     completed(commands, "Hello");
     ASSERT_TRUE(waitFor([&]() { return ollamaServer.requests.size() == 1; }));
-    const QByteArray first = R"({"message":{"content":"**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely. "},"done":false})" "\n";
+    const QByteArray first = R"({"message":{"content":"**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely and explain each part so that you can follow along without any trouble. "},"done":false})" "\n";
     const QByteArray last = R"({"message":{"content":"Done."},"done":true})";
     ollamaServer.begin(0, first.size() + last.size());
     ollamaServer.send(0, first);
@@ -759,24 +1195,41 @@ TEST_F(CommandResponderTest, StartsSpeechAfterOllamaResponseFinishes) {
         return role(commands, 0, magneto::CommandListModel::ResponseRole).contains("Hello there.");
     }));
     EXPECT_TRUE(responder.streaming());
-    EXPECT_TRUE(speechServer.requests.empty());
-    EXPECT_EQ(role(commands, 0, magneto::CommandListModel::ResponseRole),
-              "**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely. ");
-    ollamaServer.send(0, last, true);
-    ASSERT_TRUE(waitFor([&]() { return !responder.streaming(); }));
     ASSERT_TRUE(waitFor([&]() { return speechServer.requests.size() == 1; }));
     const auto request = magneto::OllamaClient::JSON::parse(speechServer.requests[0].body.toStdString());
     EXPECT_EQ(request["input"],
-              "Hello there. I can help with that request. Let me describe the steps you should take to complete it safely. Done.");
-    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
-        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(1600, '\0').toBase64()
+              "Hello there. I can help with that request. Let me describe the steps you should take to complete it safely and explain each part so that you can follow along without any trouble.");
+    EXPECT_EQ(role(commands, 0, magneto::CommandListModel::ResponseRole),
+              "**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely and explain each part so that you can follow along without any trouble. ");
+    const QByteArray firstBody = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(24000, '\0').toBase64()
         + "\"}\n\n" "data: {\"type\":\"speech.audio.done\"}\n\n";
-    speechServer.begin(0, body.size(), "text/event-stream");
-    speechServer.send(0, body, true);
+    speechServer.begin(0, firstBody.size(), "text/event-stream");
+    speechServer.send(0, firstBody, true);
     ASSERT_TRUE(waitFor([&]() { return !played.isEmpty() || !errors.isEmpty(); }));
     ASSERT_TRUE(errors.isEmpty());
     EXPECT_TRUE(played[0][0].toBool());
+    ollamaServer.send(0, last, true);
+    ASSERT_TRUE(waitFor([&]() { return !responder.streaming(); }));
+    ASSERT_TRUE(waitFor([&]() { return speechServer.requests.size() == 2 || !errors.isEmpty(); }));
+    ASSERT_TRUE(errors.isEmpty());
+    EXPECT_EQ(played.size(), 1);
+    EXPECT_EQ(starts.size(), 1);
+    const auto next = magneto::OllamaClient::JSON::parse(speechServer.requests[1].body.toStdString());
+    EXPECT_EQ(next["input"], "Done.");
+    const QByteArray body = "data: {\"type\":\"speech.audio.info\",\"sample_rate\":8000,\"channels\":1,\"bits_per_sample\":16}\n\n"
+        "data: {\"type\":\"speech.audio.delta\",\"audio\":\"" + QByteArray(1600, '\0').toBase64()
+        + "\"}\n\n" "data: {\"type\":\"speech.audio.done\"}\n\n";
+    speechServer.begin(1, body.size(), "text/event-stream");
+    speechServer.send(1, body, true);
+    ASSERT_TRUE(waitFor([&]() { return starts.size() == 2 || !errors.isEmpty(); }));
+    ASSERT_TRUE(errors.isEmpty());
+    EXPECT_EQ(output.currentText(), "Done.");
+    EXPECT_EQ(played.size(), 1);
+    ASSERT_TRUE(waitFor([&]() { return !output.active() || !errors.isEmpty(); }));
+    EXPECT_TRUE(errors.isEmpty());
+    EXPECT_EQ(played.size(), 2);
     EXPECT_EQ(role(commands, 0, magneto::CommandListModel::ResponseRole),
-              "**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely. Done.");
+              "**Hello there.**\n\n[quiet] I can help with that request. Let me describe the steps you should take to complete it safely and explain each part so that you can follow along without any trouble. Done.");
     output.reset();
 }

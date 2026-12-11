@@ -48,6 +48,7 @@ signals:
     void errorOccurred(const QString& error);
 
 private:
+    bool reportFailure(const QString& message, ma_result result = MA_SUCCESS);
     AudioDeviceManager* m_deviceManager;
     std::atomic<bool> m_playingActive;
 

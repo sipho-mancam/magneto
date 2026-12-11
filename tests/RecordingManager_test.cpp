@@ -4,6 +4,9 @@
 #include "Playback.h"
 #include "AudioDeviceManager.h"
 #include <QSignalSpy>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 
 class RecordingManagerTest : public ::testing::Test {
 protected:
@@ -40,9 +43,18 @@ TEST_F(RecordingManagerTest, StartRecordingWithInvalidDeviceFails) {
 }
 
 TEST_F(RecordingManagerTest, PlayRecordedWithoutDataFails) {
-    // No recording has been made yet
+    std::ostringstream logs;
+    struct RestoreLogger {
+        std::shared_ptr<spdlog::logger> original;
+        ~RestoreLogger() { spdlog::set_default_logger(original); }
+    } restore{spdlog::default_logger()};
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(logs);
+    auto logger = std::make_shared<spdlog::logger>("recording-test", sink);
+    logger->set_pattern("%v");
+    spdlog::set_default_logger(logger);
     bool result = m_recordingManager->playRecorded("SomeDevice");
     EXPECT_FALSE(result);
+    EXPECT_NE(logs.str().find("Playback failed: No recorded data to play."), std::string::npos);
 }
 
 TEST_F(RecordingManagerTest, StopPlaybackIsSafe) {

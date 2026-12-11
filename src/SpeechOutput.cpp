@@ -2,6 +2,7 @@
 #include "AudioDeviceManager.h"
 #include "Playback.h"
 #include "RecordingManager.h"
+#include <QDir>
 #include <algorithm>
 #include <functional>
 #include <spdlog/spdlog.h>
@@ -12,28 +13,68 @@ namespace magneto {
 SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Playback* playback,
                            RecordingManager* recording, QObject* parent)
     : QObject(parent), m_client(baseUrl, this), m_player(this),
+      m_chunkWriter(QDir::current().filePath("audio_chunks")),
       m_devices(devices), m_playback(playback), m_recording(recording) {
     connect(&m_client, &ChatterboxClient::serviceStatusChanged,
             this, &SpeechOutput::serviceStatusChanged);
     connect(&m_client, &ChatterboxClient::audioFormat, this, [this](int rate, int channels) {
+        m_chunkWriter.beginStream(rate, channels);
+        if (m_playerSession) {
+            if (rate != m_sampleRate || channels != m_channels)
+                failRequest("Chatterbox changed audio format during speech playback.");
+            return;
+        }
         if (m_playback->isPlaying() || m_recording->isRecording()) {
             fail("Stop manual recording or playback before speech playback.");
             return;
         }
         for (const auto& device : m_devices->listDevices()) {
             if (device.type == DeviceType::Playback && device.name == m_sessionDeviceName) {
-                m_player.initialize(rate, channels, m_devices->getContext(), device.id);
+                if (m_player.initialize(rate, channels, m_devices->getContext(), device.id)) {
+                    m_sampleRate = rate;
+                    m_channels = channels;
+                    m_playerSession = true;
+                }
                 return;
             }
         }
         fail("Playback device not found: " + m_sessionDeviceName);
     });
     connect(&m_client, &ChatterboxClient::audioReceived, this,
-            [this](const QByteArray& pcm) { m_player.append(pcm); });
+            [this](const QByteArray& pcm) {
+        spdlog::info("Received Chatterbox audio chunk: {} bytes, {} Hz, {} channel(s).",
+                     pcm.size(), m_sampleRate, m_channels);
+        m_chunkWriter.append(pcm);
+        if (!m_segmentBegun) {
+            if (!m_player.beginSegment(m_requestText))
+                return;
+            m_segmentBegun = true;
+        }
+        if (m_player.append(pcm) && (m_player.throttled() || m_chunkWriter.throttled()))
+            m_client.setPaused(true);
+    });
     connect(&m_client, &ChatterboxClient::completed, this,
-            [this]() { m_player.finishInput(); });
-    connect(&m_client, &ChatterboxClient::errorOccurred, this, &SpeechOutput::fail);
+            [this]() {
+        m_chunkWriter.finishStream();
+        if (m_player.discardIncompleteFrame()) {
+            failRequest("Chatterbox returned an incomplete audio frame.");
+            return;
+        }
+        if (!m_player.endSegment())
+            return;
+        m_requestActive = false;
+        pump();
+    });
+    connect(&m_client, &ChatterboxClient::errorOccurred, this, &SpeechOutput::failRequest);
     connect(&m_player, &StreamPlayer::errorOccurred, this, &SpeechOutput::fail);
+    connect(&m_chunkWriter, &AudioChunkWriter::errorOccurred,
+            this, &SpeechOutput::setOutputError, Qt::QueuedConnection);
+    const auto resumeReads = [this]() {
+        if (!m_player.throttled() && !m_chunkWriter.throttled())
+            m_client.setPaused(false);
+    };
+    connect(&m_player, &StreamPlayer::bufferAvailable, this, resumeReads, Qt::QueuedConnection);
+    connect(&m_chunkWriter, &AudioChunkWriter::bufferAvailable, this, resumeReads, Qt::QueuedConnection);
     connect(&m_player, &StreamPlayer::activeChanged, this, [this](bool active) {
         if (active && !m_outputError.isEmpty()) {
             m_outputError.clear();
@@ -41,9 +82,21 @@ SpeechOutput::SpeechOutput(const QUrl& baseUrl, AudioDeviceManager* devices, Pla
         }
         emit playbackActiveChanged(active);
     });
-    connect(&m_player, &StreamPlayer::drained, this, [this]() {
-        m_requestActive = false;
+    connect(&m_player, &StreamPlayer::segmentStarted, this, [this](const QString& text) {
+        --m_segmentsAhead;
+        setCurrentText(text);
+        emit speechSegmentStarted();
         pump();
+    });
+    connect(&m_player, &StreamPlayer::drained, this, [this]() {
+        const bool wasActive = active();
+        m_playerSession = false;
+        m_inputFinishing = false;
+        pump();
+        if (wasActive && !active()) {
+            setCurrentText({});
+            emit activeChanged();
+        }
     });
 }
 
@@ -72,6 +125,10 @@ void SpeechOutput::beginResponse(int command) {
     const bool wasActive = active();
     if (!wasActive)
         m_sessionDeviceName = m_deviceName;
+    if (m_inputFinishing) {
+        m_player.resumeInput();
+        m_inputFinishing = false;
+    }
     m_responses.emplace_back();
     m_responses.back().command = command;
     if (!wasActive)
@@ -292,6 +349,7 @@ void SpeechOutput::appendResponse(int command, const QString& text) {
         fail("Speech text queue exceeded its size limit.");
         return;
     }
+    queueSpeech(*response);
     pump();
 }
 
@@ -322,15 +380,42 @@ void SpeechOutput::failResponse(int command) {
     if (!response)
         return;
     response->pending.clear();
+    response->segments.clear();
     response->finished = true;
     pump();
 }
 
 void SpeechOutput::queueSpeech(Response& response) {
     constexpr qsizetype wordsPerChunk = 300;
-    const QStringList words = std::exchange(response.pending, {}).simplified().split(' ', Qt::SkipEmptyParts);
-    for (qsizetype i = 0; i < words.size(); i += wordsPerChunk)
-        response.segments.enqueue(words.mid(i, wordsPerChunk).join(' '));
+    constexpr qsizetype minimumSentenceWords = 30;
+    while (!response.pending.isEmpty()) {
+        qsizetype words = 0;
+        qsizetype cursor = 0;
+        qsizetype cut = 0;
+        qsizetype sentenceCut = 0;
+        while (cursor < response.pending.size() && words < wordsPerChunk) {
+            while (cursor < response.pending.size() && response.pending[cursor].isSpace())
+                ++cursor;
+            const qsizetype start = cursor;
+            while (cursor < response.pending.size() && !response.pending[cursor].isSpace())
+                ++cursor;
+            if (start == cursor || (cursor == response.pending.size() && !response.finished))
+                break;
+            ++words;
+            cut = cursor;
+            if (words >= minimumSentenceWords &&
+                QStringLiteral(".!?").contains(response.pending[cursor - 1]))
+                sentenceCut = cursor;
+        }
+        if (!response.finished && words < wordsPerChunk)
+            cut = sentenceCut;
+        if (!cut)
+            break;
+        response.segments.enqueue(response.pending.left(cut).simplified());
+        response.pending.remove(0, cut);
+        while (!response.pending.isEmpty() && response.pending.front().isSpace())
+            response.pending.remove(0, 1);
+    }
 }
 
 void SpeechOutput::setCurrentText(const QString& text) {
@@ -343,45 +428,93 @@ void SpeechOutput::setCurrentText(const QString& text) {
 void SpeechOutput::pump() {
     if (m_requestActive)
         return;
+    const bool wasActive = active();
     while (!m_responses.empty()) {
         auto& response = m_responses.front();
         if (!response.segments.isEmpty()) {
-            const QString segment = response.segments.dequeue();
+            if (m_segmentsAhead > 0)
+                return;
+            m_requestText = response.segments.dequeue();
             m_requestActive = true;
-            setCurrentText(segment);
-            emit speechSegmentStarted();
-            m_client.speak(segment);
+            m_segmentBegun = false;
+            ++m_segmentsAhead;
+            m_client.speak(m_requestText);
             return;
         }
-        if (!response.finished) {
-            setCurrentText({});
+        if (!response.finished)
             return;
-        }
         m_responses.pop_front();
     }
-    setCurrentText({});
-    emit activeChanged();
+    if (m_playerSession && !m_inputFinishing) {
+        m_inputFinishing = true;
+        m_player.finishInput();
+    }
+    if (wasActive && !active()) {
+        setCurrentText({});
+        emit activeChanged();
+    }
 }
 
 void SpeechOutput::reset() {
     const bool wasActive = active();
     m_client.cancel();
+    m_chunkWriter.finishStream();
     m_player.stop();
     m_requestActive = false;
+    m_playerSession = false;
+    m_inputFinishing = false;
+    m_segmentBegun = false;
+    m_sampleRate = 0;
+    m_channels = 0;
+    m_segmentsAhead = 0;
+    m_requestText.clear();
     m_responses.clear();
     setCurrentText({});
     if (wasActive)
         emit activeChanged();
 }
 
-void SpeechOutput::fail(const QString& error) {
-    spdlog::error("Speech output: {}", error.toStdString());
-    reset();
+void SpeechOutput::failRequest(const QString& error) {
+    if (!m_playerSession) {
+        fail(error);
+        return;
+    }
+    const bool wasActive = active();
+    m_client.cancel();
+    m_chunkWriter.finishStream();
+    m_requestActive = false;
+    m_responses.clear();
+    const int discarded = m_player.discardIncompleteFrame();
+    reportError(discarded ? error + " An incomplete audio frame was discarded." : error);
+    if (m_player.active()) {
+        m_inputFinishing = true;
+        m_player.finishInput();
+    } else {
+        m_player.stop();
+        m_playerSession = false;
+        m_inputFinishing = false;
+        setCurrentText({});
+        if (wasActive)
+            emit activeChanged();
+    }
+}
+
+void SpeechOutput::setOutputError(const QString& error) {
     if (m_outputError != error) {
         m_outputError = error;
         emit outputErrorChanged();
     }
     emit errorOccurred(error);
+}
+
+void SpeechOutput::reportError(const QString& error) {
+    spdlog::error("Speech output: {}", error.toStdString());
+    setOutputError(error);
+}
+
+void SpeechOutput::fail(const QString& error) {
+    reset();
+    reportError(error);
 }
 
 } // namespace magneto

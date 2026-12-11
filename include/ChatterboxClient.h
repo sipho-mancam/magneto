@@ -19,6 +19,7 @@ public:
     explicit ChatterboxClient(const QUrl& baseUrl, QObject* parent = nullptr);
     void speak(const QString& text);
     void cancel();
+    void setPaused(bool paused);
     void startHealthMonitoring();
     void checkHealth();
     ServiceStatus serviceStatus() const { return m_serviceStatus; }
@@ -33,6 +34,7 @@ signals:
 
 private:
     void readAvailable();
+    void finishReply();
     void processEvent(const QByteArray& data);
     void fail(const QString& error);
     void setServiceStatus(ServiceStatus status, const QString& detail);
@@ -52,6 +54,10 @@ private:
     bool m_formatSeen = false;
     bool m_audioSeen = false;
     bool m_done = false;
+    bool m_paused = false;
+    bool m_reading = false;
+    bool m_replyFinished = false;
+    bool m_eofHandled = false;
 };
 
 } // namespace magneto
