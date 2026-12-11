@@ -10,11 +10,13 @@
 #include "SttEngine.hpp"
 #include "LiveTranscription.h"
 #include "CommandResponder.h"
+#include "SystemMonitor.h"
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
 
+    magneto::SystemMonitor systemMonitor;
     magneto::AudioDeviceManager deviceManager;
     magneto::AudioCapture audioCapture(&deviceManager);
     magneto::Playback playback(&deviceManager);
@@ -33,6 +35,7 @@ int main(int argc, char *argv[])
 
     // Expose objects to QML
     engine_qml.rootContext()->setContextProperty("deviceManager", &deviceManager);
+    engine_qml.rootContext()->setContextProperty("systemMonitor", &systemMonitor);
     engine_qml.rootContext()->setContextProperty("audioCapture", &audioCapture);
     engine_qml.rootContext()->setContextProperty("playback", &playback);
     engine_qml.rootContext()->setContextProperty("recordingManager", &recordingManager);

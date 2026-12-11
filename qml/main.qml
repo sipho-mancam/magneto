@@ -7,10 +7,10 @@ import "components"
 
 ApplicationWindow {
     id: window
-    width: 1360
-    height: 780
-    minimumWidth: 600
-    minimumHeight: 360
+    width: 1920
+    height: 1080
+    minimumWidth: 1360
+    minimumHeight: 780
     visible: true
     title: "Magneto AI Studio"
     color: Theme.background
@@ -95,6 +95,32 @@ ApplicationWindow {
                 }
                 Text { text: "VOICE INTERFACE / LOCAL STT"; color: Theme.muted; font.family: Theme.monoFont; font.pixelSize: 9 }
                 Item { Layout.fillWidth: true }
+                RowLayout {
+                    spacing: 12
+                    Text {
+                        objectName: "cpuMetric"
+                        text: "CPU " + (systemMonitor.cpuPercent >= 0 ? systemMonitor.cpuPercent + "%" : "N/A")
+                        color: Theme.secondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 10
+                    }
+                    Text {
+                        objectName: "memoryMetric"
+                        text: "RAM " + (systemMonitor.memoryTotalKiB > 0
+                              ? (systemMonitor.memoryUsedKiB / 1048576).toFixed(1) + " / "
+                                + (systemMonitor.memoryTotalKiB / 1048576).toFixed(1) + " GiB" : "N/A")
+                        color: Theme.secondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 10
+                    }
+                    Text {
+                        objectName: "gpuMetric"
+                        text: "GPU " + (systemMonitor.gpuPercent >= 0 ? systemMonitor.gpuPercent + "%" : "N/A")
+                        color: Theme.secondary
+                        font.family: Theme.monoFont
+                        font.pixelSize: 10
+                    }
+                }
                 Button {
                     objectName: "audioSettingsButton"
                     text: "AUDIO SETTINGS"
@@ -114,9 +140,13 @@ ApplicationWindow {
         }
 
         RowLayout {
+            id: dashboardRow
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: 24
+            Layout.leftMargin: 24
+            Layout.topMargin: 24
+            Layout.bottomMargin: 24
+            Layout.rightMargin: 10 / window.uiScale
             spacing: 20
 
             TranscriptPanel {
@@ -132,6 +162,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 300
+                Layout.maximumWidth: Number.POSITIVE_INFINITY
                 spacing: 10
                 Item { Layout.fillHeight: true; Layout.maximumHeight: 25 }
                 Orb {
@@ -314,13 +345,22 @@ ApplicationWindow {
                 Item { Layout.fillHeight: true }
             }
 
-            ModulePanel {
-                objectName: "modulePanel"
+            Item {
+                id: servicesSlot
                 Layout.preferredWidth: Math.min(560, viewport.width * 0.30)
                 Layout.minimumWidth: 350
                 Layout.fillHeight: true
             }
         }
+    }
+
+    ModulePanel {
+        objectName: "modulePanel"
+        anchors.right: parent.right
+        anchors.rightMargin: 10 / window.uiScale
+        y: dashboardRow.y
+        width: servicesSlot.width
+        height: servicesSlot.height
     }
     }
 

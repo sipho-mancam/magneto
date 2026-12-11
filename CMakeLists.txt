@@ -44,6 +44,7 @@ add_executable(Magneto
     include/LiveTranscription.h
     include/CommandListModel.h
     include/CommandResponder.h
+    include/SystemMonitor.h
     src/AudioDeviceManager.cpp 
     src/AudioCapture.cpp
     src/Playback.cpp
@@ -58,6 +59,7 @@ add_executable(Magneto
     src/LiveTranscription.cpp
     src/CommandListModel.cpp
     src/CommandResponder.cpp
+    src/SystemMonitor.cpp
 )
 target_compile_definitions(Magneto PRIVATE MAGNETO_DEFAULT_WHISPER_MODEL="${WHISPER_MODEL_PATH}")
 
@@ -104,6 +106,7 @@ if(BUILD_TESTING)
         tests/SpeechSegmenter_test.cpp
         tests/CommandListModel_test.cpp
         tests/CommandResponder_test.cpp
+        tests/SystemMonitor_test.cpp
         include/AudioDeviceManager.h
         include/AudioCapture.h
         include/Playback.h
@@ -118,6 +121,7 @@ if(BUILD_TESTING)
         include/LiveTranscription.h
         include/CommandListModel.h
         include/CommandResponder.h
+        include/SystemMonitor.h
         src/AudioDeviceManager.cpp 
         src/AudioCapture.cpp
         src/Playback.cpp
@@ -132,6 +136,7 @@ if(BUILD_TESTING)
         src/LiveTranscription.cpp
         src/CommandListModel.cpp
         src/CommandResponder.cpp
+        src/SystemMonitor.cpp
     )
 
     target_link_libraries(unit_tests PRIVATE

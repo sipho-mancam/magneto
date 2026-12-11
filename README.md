@@ -10,6 +10,7 @@ Magneto is an AI-powered studio designed for seamless, hands-free computer inter
 - **Advanced Signal Processing**: Utilizes `Eigen3` and FFT for noise reduction (Spectral Subtraction) to improve voice clarity.
 - **Modular Architecture**: Built with C++20 and Qt6, following a highly decoupled design for easy extension (e.g., adding new STT/TTS engines).
 - **Feedback**: A QML-based GUI displays recording, transcription, and playback status.
+- **System monitoring**: Displays live CPU, RAM, and supported GPU utilization.
 
 Computer control and TTS are not yet integrated with transcription.
 
@@ -132,10 +133,16 @@ and simulated playlist controls are interactive, but no real provider is
 connected: no emails are sent and music controls do not play audio. Demo changes
 are discarded when the application closes. The code panel, typed commands, and
 quick actions remain unavailable. Resizing scales the dashboard, and the
-waveform is visually amplified without changing the recorded or transcribed audio.
+services panel remains 10 pixels from the right window edge. The waveform is
+visually amplified without changing the recorded or transcribed audio.
 The module panel exposes separate news, mail, and music provider properties for
 replacing the demo service when real providers are implemented.
-The dashboard orb uses an animated GIF with QML-drawn telemetry rings.
+The animated orb is drawn in QML rather than loaded from a GIF; its `orbColor`
+property controls the color of its glow, particles, and core.
+CPU usage is calculated from `/proc/stat` over a two-second interval, and RAM
+usage uses `MemAvailable` from `/proc/meminfo`. GPU usage comes from the first
+available DRM `gpu_busy_percent` sensor or, for NVIDIA, `nvidia-smi` if installed.
+Unavailable metrics appear as `N/A`; the NVIDIA query may wake a suspended GPU.
 
 ## 🧪 Testing
 
